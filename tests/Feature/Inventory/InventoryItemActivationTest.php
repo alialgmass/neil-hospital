@@ -85,11 +85,11 @@ class InventoryItemActivationTest extends TestCase
 
         $this->actingAs($this->storeKeeper)
             ->get('/inventory?status=inactive')
-            ->assertInertia(fn ($page) => $page->has('items.data', 1)->where('items.data.0.name', 'موقوف'));
+            ->assertInertia(fn ($page) => $page->has('stock.data', 1)->where('stock.data.0.name', 'موقوف'));
 
         $this->actingAs($this->storeKeeper)
             ->get('/inventory')
-            ->assertInertia(fn ($page) => $page->has('items.data', 2));
+            ->assertInertia(fn ($page) => $page->has('stock.data', 2));
     }
 
     public function test_inactive_item_is_excluded_from_low_stock_count(): void
@@ -100,7 +100,7 @@ class InventoryItemActivationTest extends TestCase
 
         $this->actingAs($this->storeKeeper)
             ->get('/inventory')
-            ->assertInertia(fn ($page) => $page->where('lowStockCount', 1));
+            ->assertInertia(fn ($page) => $page->where('kpis.low', 1));
     }
 
     public function test_inactive_item_cannot_be_sold(): void

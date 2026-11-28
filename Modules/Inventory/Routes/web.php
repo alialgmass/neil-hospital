@@ -10,13 +10,17 @@ use Modules\Inventory\Controllers\ServiceController;
 use Modules\Inventory\Controllers\StockIssueController;
 use Modules\Inventory\Controllers\StockPermitController;
 use Modules\Inventory\Controllers\StockTakeController;
+use Modules\Inventory\Controllers\StoreCatalogController;
+use Modules\Inventory\Controllers\StoreController;
+use Modules\Inventory\Controllers\StoreSettingsController;
 use Modules\Inventory\Controllers\SupplierController;
 use Modules\Inventory\Controllers\SupplyBundleController;
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // Inventory items
     Route::prefix('inventory')->name('inventory.')->group(function () {
-        Route::get('/', [InventoryController::class, 'index'])
+        // The store screen (catalog, lens powers, purchases, issues, exchange...).
+        Route::get('/', [StoreController::class, 'index'])
             ->middleware('can:inventory.view')
             ->name('index');
 
@@ -45,6 +49,43 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('/{id}/active', [InventoryController::class, 'toggleActive'])
             ->middleware('can:inventory.write')
             ->name('toggleActive');
+    });
+
+    // Store (المخزن) actions — the screen itself lives at /inventory
+    Route::permanentRedirect('/store', '/inventory');
+
+    Route::prefix('store')->name('store.')->group(function () {
+        Route::get('/products/{product}/lines', [StoreController::class, 'availableLines'])->middleware('can:inventory.view')->name('products.lines');
+        Route::get('/suppliers/{supplier}/returnable', [StoreController::class, 'returnableLines'])->middleware('can:supplier_returns.create')->name('suppliers.returnable');
+
+        Route::post('/purchases', [StoreController::class, 'purchase'])->middleware(['can:purchases.create', 'can:inventory.costs.view'])->name('purchases.store');
+        Route::post('/issues', [StoreController::class, 'issue'])->middleware('can:stock_issue.write')->name('issues.store');
+        Route::post('/opening', [StoreController::class, 'opening'])->middleware(['can:inventory.write', 'can:inventory.costs.view'])->name('opening.store');
+        Route::post('/items/{item}/adjust', [StoreController::class, 'adjust'])->middleware('can:stocktake.adjust')->name('items.adjust');
+        Route::post('/returns', [StoreController::class, 'supplierReturn'])->middleware('can:supplier_returns.create')->name('returns.store');
+        Route::post('/exchanges', [StoreController::class, 'exchange'])->middleware('can:lens_exchange.create')->name('exchanges.store');
+
+        Route::middleware('can:inventory.catalog.write')->group(function () {
+            Route::post('/companies', [StoreCatalogController::class, 'storeCompany'])->name('companies.store');
+            Route::put('/companies/{company}', [StoreCatalogController::class, 'updateCompany'])->name('companies.update');
+            Route::delete('/companies/{company}', [StoreCatalogController::class, 'destroyCompany'])->name('companies.destroy');
+            Route::post('/products', [StoreCatalogController::class, 'storeProduct'])->name('products.store');
+            Route::put('/products/{product}', [StoreCatalogController::class, 'updateProduct'])->name('products.update');
+            Route::patch('/products/{product}/toggle', [StoreCatalogController::class, 'toggleProduct'])->name('products.toggle');
+            Route::patch('/products/{product}/prices', [StoreCatalogController::class, 'updatePrices'])->middleware('can:inventory.costs.view')->name('products.prices');
+            Route::post('/products/estimate-costs', [StoreCatalogController::class, 'estimateCosts'])->middleware('can:inventory.costs.view')->name('products.estimate-costs');
+        });
+
+        Route::post('/exchange-parties', [StoreCatalogController::class, 'storeExchangeParty'])->middleware('can:lens_exchange.create')->name('exchange-parties.store');
+
+        Route::middleware('can:inventory.settings')->group(function () {
+            Route::post('/categories', [StoreSettingsController::class, 'storeCategory'])->name('categories.store');
+            Route::put('/categories/{category}', [StoreSettingsController::class, 'updateCategory'])->name('categories.update');
+            Route::delete('/categories/{category}', [StoreSettingsController::class, 'destroyCategory'])->name('categories.destroy');
+            Route::post('/lens-types', [StoreSettingsController::class, 'storeLensType'])->name('lens-types.store');
+            Route::delete('/lens-types/{lensType}', [StoreSettingsController::class, 'destroyLensType'])->name('lens-types.destroy');
+            Route::put('/power-range', [StoreSettingsController::class, 'updatePowerRange'])->name('power-range.update');
+        });
     });
 
     // Suppliers

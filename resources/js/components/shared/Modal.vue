@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next';
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 
 interface Props {
     modelValue: boolean;
@@ -35,7 +35,18 @@ close();
 }
 }
 
-onMounted(() => document.addEventListener('keydown', onKeydown));
+/**
+ * Teleport only in the browser (same as doctors/Claims.vue): Inertia SSR does
+ * not emit teleported content, so hydrating a server-rendered teleport leaves
+ * Vue with detached nodes and the first open throws
+ * "Cannot read properties of null (reading 'insertBefore')".
+ */
+const isMounted = ref(false);
+
+onMounted(() => {
+    isMounted.value = true;
+    document.addEventListener('keydown', onKeydown);
+});
 onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 
 const sizeClasses: Record<string, string> = {
@@ -47,7 +58,7 @@ const sizeClasses: Record<string, string> = {
 </script>
 
 <template>
-    <Teleport to="body">
+    <Teleport v-if="isMounted" to="body">
         <Transition name="modal">
             <div
                 v-if="modelValue"

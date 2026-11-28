@@ -9,7 +9,9 @@ use Modules\Accounting\Actions\AutoPostPurchaseInvoiceAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
+use Modules\Inventory\Actions\RecordStockMovementAction;
 use Modules\Inventory\Enums\InvoiceStatus;
+use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\PurchaseInvoice;
 use Modules\Inventory\Models\Supplier;
@@ -19,7 +21,20 @@ class PurchaseInvoiceService
     public function __construct(
         private readonly AutoPostPurchaseInvoiceAction $autoPost,
         private readonly JournalService $journalService,
+        private readonly RecordStockMovementAction $recordMovement,
     ) {}
+
+    /** Next sequential "PI-0001" style invoice number. */
+    public function nextInvoiceNo(): string
+    {
+        $last = PurchaseInvoice::where('invoice_no', 'like', 'PI-%')->max('invoice_no');
+
+        if ($last && preg_match('/(\d+)$/', $last, $m)) {
+            return 'PI-'.str_pad((int) $m[1] + 1, 4, '0', STR_PAD_LEFT);
+        }
+
+        return 'PI-0001';
+    }
 
     public function list(array $filters = [], int $perPage = 30): LengthAwarePaginator
     {
@@ -69,6 +84,10 @@ class PurchaseInvoiceService
                 $invoice->items()->create([
                     'item_id' => $item['item_id'] ?? null,
                     'item_name' => $item['item_name'],
+                    'power' => $item['power'] ?? null,
+                    'cylinder' => $item['cylinder'] ?? null,
+                    'axis' => $item['axis'] ?? null,
+                    'lot_no' => $item['lot_no'] ?? null,
                     'qty' => $item['qty'],
                     'unit_cost' => $item['unit_cost'],
                     'sell_price' => $item['sell_price'] ?? null,
@@ -81,7 +100,7 @@ class PurchaseInvoiceService
                 // purchase/sell price. Historical invoice lines above already
                 // keep their own snapshot and are unaffected by this.
                 if (! empty($item['item_id'])) {
-                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item);
+                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item, $invoice);
                 }
             }
 
@@ -149,6 +168,10 @@ class PurchaseInvoiceService
                 $invoice->items()->create([
                     'item_id' => $item['item_id'] ?? null,
                     'item_name' => $item['item_name'],
+                    'power' => $item['power'] ?? null,
+                    'cylinder' => $item['cylinder'] ?? null,
+                    'axis' => $item['axis'] ?? null,
+                    'lot_no' => $item['lot_no'] ?? null,
                     'qty' => $item['qty'],
                     'unit_cost' => $item['unit_cost'],
                     'sell_price' => $item['sell_price'] ?? null,
@@ -157,7 +180,7 @@ class PurchaseInvoiceService
                 ]);
 
                 if (! empty($item['item_id'])) {
-                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item);
+                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item, $invoice);
                 }
             }
 
@@ -223,6 +246,16 @@ class PurchaseInvoiceService
             }
 
             $inventoryItem->decrement('quantity', (float) $item->qty);
+
+            $this->recordMovement->execute(
+                $inventoryItem,
+                StockMovementType::PurchaseCancel,
+                (float) $item->qty,
+                (float) $item->unit_cost,
+                $invoice,
+                $invoice->invoice_no,
+                ['note' => 'عكس فاتورة شراء '.$invoice->invoice_no],
+            );
         }
     }
 
@@ -234,7 +267,7 @@ class PurchaseInvoiceService
      * already-saved purchase_invoice_items row, and never touches supply
      * consumption already recorded against past operations.
      */
-    private function applyItemQuantityAndPrices(string $itemId, float $qty, array $item): void
+    private function applyItemQuantityAndPrices(string $itemId, float $qty, array $item, PurchaseInvoice $invoice): void
     {
         InventoryItem::whereKey($itemId)->increment('quantity', $qty);
 
@@ -255,6 +288,16 @@ class PurchaseInvoiceService
         if ($priceUpdates !== []) {
             InventoryItem::whereKey($itemId)->update($priceUpdates);
         }
+
+        $this->recordMovement->execute(
+            InventoryItem::findOrFail($itemId),
+            StockMovementType::Purchase,
+            $qty,
+            (float) ($item['unit_cost'] ?? 0),
+            $invoice,
+            $invoice->invoice_no,
+            ['date' => $invoice->invoice_date?->toDateString(), 'note' => 'فاتورة شراء '.$invoice->invoice_no],
+        );
     }
 
     /**

@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Modules\Admin\Services\ActivityLogService;
 use Modules\Inventory\Enums\PermitType;
+use Modules\Inventory\Enums\StockMovementType;
+use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\StockPermit;
 use Modules\Inventory\Services\InventoryService;
 
@@ -17,6 +19,7 @@ class AddStockPermitAction
     public function __construct(
         private readonly InventoryService $inventoryService,
         private readonly ActivityLogService $activityLogService,
+        private readonly RecordStockMovementAction $recordMovement,
     ) {}
 
     public function execute(array $data, array $items): StockPermit
@@ -43,7 +46,7 @@ class AddStockPermitAction
         return DB::transaction(function () use ($data, $items) {
             $permit = StockPermit::create([
                 ...$data,
-                'type' => PermitType::IN,
+                'type' => PermitType::In,
                 'permit_no' => $this->generatePermitNo(),
                 'created_by' => auth()->id(),
             ]);
@@ -53,6 +56,16 @@ class AddStockPermitAction
 
                 if (! empty($item['item_id'])) {
                     $this->inventoryService->adjustQuantity($item['item_id'], abs($item['qty']));
+
+                    $this->recordMovement->execute(
+                        InventoryItem::findOrFail($item['item_id']),
+                        StockMovementType::ManualAdd,
+                        (float) $item['qty'],
+                        (float) ($item['unit_cost'] ?? 0),
+                        $permit,
+                        $permit->permit_no,
+                        ['note' => $permit->reason],
+                    );
                 }
             }
 

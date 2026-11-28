@@ -22,6 +22,9 @@ enum JournalSource: string
     case SUPPLIER_PAYMENT = 'supplier_payment';
     case REVERSAL = 'reversal';
     case OPENING_BALANCE = 'opening_balance';
+    case PURCHASE_RETURN = 'purchase_return';
+    case LENS_EXCHANGE = 'lens_exchange';
+    case STOCK_ADJUSTMENT = 'stock_adjustment';
 
     public function label(): string
     {
@@ -44,6 +47,9 @@ enum JournalSource: string
             self::SUPPLIER_PAYMENT => 'سداد مورد',
             self::REVERSAL => 'عكس قيد (إلغاء)',
             self::OPENING_BALANCE => 'قيد افتتاحي',
+            self::PURCHASE_RETURN => 'مرتجع مشتريات',
+            self::LENS_EXCHANGE => 'استبدال عدسات',
+            self::STOCK_ADJUSTMENT => 'تسوية مخزن',
         };
     }
 }

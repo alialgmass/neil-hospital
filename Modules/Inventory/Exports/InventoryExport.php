@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
+use Modules\Inventory\Support\LensPower;
 
 class InventoryExport implements FromCollection, WithHeadings, WithMapping
 {
@@ -18,7 +19,7 @@ class InventoryExport implements FromCollection, WithHeadings, WithMapping
 
     public function headings(): array
     {
-        return ['اسم الصنف', 'الكود', 'التصنيف', 'الوحدة', 'الكمية', 'الحد الأدنى', 'سعر الشراء', 'سعر البيع', 'المورد', 'تاريخ الانتهاء', 'الموقع'];
+        return ['اسم الصنف', 'الكود', 'التصنيف', 'الباور', 'سلندر', 'المحور', 'التشغيلة', 'الوحدة', 'الكمية', 'الحد الأدنى', 'سعر الشراء', 'سعر البيع', 'المورد', 'تاريخ الانتهاء', 'الموقع'];
     }
 
     public function map($item): array
@@ -27,6 +28,10 @@ class InventoryExport implements FromCollection, WithHeadings, WithMapping
             $item->name,
             $item->code ?? '—',
             $item->category_label ?? '—',
+            LensPower::format($item->power) ?: '—',
+            LensPower::format($item->cylinder) ?: '—',
+            $item->axis ?? '—',
+            $item->lot_no ?? '—',
             $item->unit_label ?? '—',
             (float) $item->quantity,
             (float) $item->min_quantity,

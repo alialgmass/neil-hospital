@@ -8,6 +8,7 @@ use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostStockIssueAction;
 use Modules\Admin\Services\ActivityLogService;
 use Modules\Inventory\Enums\PermitType;
+use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\StockPermit;
 use Modules\Inventory\Services\InventoryService;
@@ -20,6 +21,7 @@ class IssueStockPermitAction
         private readonly InventoryService $inventoryService,
         private readonly ActivityLogService $activityLogService,
         private readonly AutoPostStockIssueAction $autoPost,
+        private readonly RecordStockMovementAction $recordMovement,
     ) {}
 
     public function execute(array $data, array $items): StockPermit
@@ -65,10 +67,25 @@ class IssueStockPermitAction
             ]);
 
             foreach ($items as $item) {
-                $permit->items()->create($item);
+                $permitItem = $permit->items()->create($item);
 
                 if (! empty($item['item_id'])) {
                     $this->inventoryService->adjustQuantity($item['item_id'], -abs($item['qty']));
+
+                    $this->recordMovement->execute(
+                        InventoryItem::findOrFail($item['item_id']),
+                        StockMovementType::Issue,
+                        (float) $item['qty'],
+                        (float) $permitItem->unit_cost,
+                        $permit,
+                        $permit->permit_no,
+                        [
+                            'department' => $permit->department,
+                            'patient_name' => $permit->patient_name,
+                            'file_no' => $permit->file_no,
+                            'note' => $permit->reason,
+                        ],
+                    );
                 }
             }
 

@@ -16,6 +16,7 @@ class InventoryItem extends Model
     protected $table = 'inventory';
 
     protected $fillable = [
+        'product_id', 'power', 'cylinder', 'axis', 'lot_no', 'barcode',
         'name', 'code', 'category', 'unit', 'quantity', 'min_quantity',
         'unit_cost', 'sell_price', 'supplier_id', 'expiry_date', 'location', 'notes', 'is_active',
     ];
@@ -23,6 +24,8 @@ class InventoryItem extends Model
     protected $appends = ['unit_label', 'category_label'];
 
     protected $casts = [
+        'power' => 'decimal:2',
+        'cylinder' => 'decimal:2',
         'quantity' => 'decimal:2',
         'min_quantity' => 'decimal:2',
         'unit_cost' => 'decimal:2',
@@ -49,6 +52,11 @@ class InventoryItem extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(InventoryProduct::class, 'product_id');
     }
 
     public function supplier(): BelongsTo

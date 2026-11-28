@@ -3,6 +3,7 @@
 namespace Modules\Inventory\Providers;
 
 use Illuminate\Support\ServiceProvider;
+use Modules\Inventory\Console\BackfillStoreCatalogCommand;
 use Modules\Inventory\Repositories\Contracts\InventoryRepositoryInterface;
 use Modules\Inventory\Repositories\Contracts\SupplierRepositoryInterface;
 use Modules\Inventory\Repositories\InventoryRepository;
@@ -19,5 +20,9 @@ class InventoryServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadRoutesFrom(__DIR__.'/../Routes/web.php');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([BackfillStoreCatalogCommand::class]);
+        }
     }
 }

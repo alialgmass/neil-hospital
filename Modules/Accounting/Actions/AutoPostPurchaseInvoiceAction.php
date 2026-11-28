@@ -11,6 +11,7 @@ use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
+use Modules\Inventory\Enums\PurchasePayMethod;
 use Modules\Inventory\Models\PurchaseInvoice;
 
 class AutoPostPurchaseInvoiceAction
@@ -25,6 +26,7 @@ class AutoPostPurchaseInvoiceAction
      * Post when a purchase invoice is received.
      *
      * Cash purchase:   Dr 1051 (Inventory)  / Cr 1010 (Cash)
+     * Bank purchase:   Dr 1051 (Inventory)  / Cr 1020 (Bank)
      * Credit purchase: Dr 1051 (Inventory)  / Cr the supplier's sub-ledger (2301–2399, under 2020)
      */
     public function execute(PurchaseInvoice $invoice): void
@@ -37,23 +39,28 @@ class AutoPostPurchaseInvoiceAction
 
         $inventoryId = $this->accountResolver->id(AccountCode::INVENTORY);
 
-        // Fully paid → credit cash; any credit remaining → credit suppliers
-        $isCash = (float) $invoice->paid_amount >= $total;
+        // An explicit pay method (store invoices) wins; otherwise fully paid → cash, any remaining → supplier.
+        $payMethod = $invoice->pay_method
+            ?? ((float) $invoice->paid_amount >= $total ? PurchasePayMethod::Cash : PurchasePayMethod::Credit);
+        $isCash = $payMethod !== PurchasePayMethod::Credit;
+
         if (! $isCash && ! $invoice->supplier_id) {
             throw ValidationException::withMessages([
                 'supplier_id' => 'فاتورة الشراء الآجلة لازم يكون ليها مورد — المستحق بيتسجل على حساب المورد التفصيلي.',
             ]);
         }
 
-        $creditId = $isCash
-            ? $this->accountResolver->id(AccountCode::CASH)
-            : $this->subledgers->forSupplier($invoice->supplier_id);
+        $creditId = match ($payMethod) {
+            PurchasePayMethod::Cash => $this->accountResolver->id(AccountCode::CASH),
+            PurchasePayMethod::Bank => $this->accountResolver->id(AccountCode::BANK),
+            PurchasePayMethod::Credit => $this->subledgers->forSupplier($invoice->supplier_id),
+        };
 
         $supplierName = DB::table('suppliers')->where('id', $invoice->supplier_id)->value('name') ?? 'مورد';
 
         $this->journalService->record([
             'date' => $invoice->invoice_date->toDateString(),
-            'description' => JournalNarration::make('فاتورة شراء '.($isCash ? '(نقدي)' : '(آجل)'), [
+            'description' => JournalNarration::make('فاتورة شراء ('.$payMethod->label().')', [
                 'فاتورة' => $invoice->invoice_no,
                 'المورد' => $supplierName,
                 'الإجمالي' => JournalNarration::money($total),

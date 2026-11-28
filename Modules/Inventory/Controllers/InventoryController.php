@@ -7,13 +7,13 @@ use App\Services\ActivityLogService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Inertia\Inertia;
-use Inertia\Response;
 use Maatwebsite\Excel\Facades\Excel;
 use Modules\Inventory\Enums\ItemCategory;
 use Modules\Inventory\Enums\ItemUnit;
 use Modules\Inventory\Exports\InventoryExport;
 use Modules\Inventory\Services\InventoryService;
+use Modules\Inventory\Services\StoreQueryService;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class InventoryController extends Controller
 {
@@ -22,26 +22,12 @@ class InventoryController extends Controller
         private readonly ActivityLogService $activityLog,
     ) {}
 
-    public function index(): Response
+    /** Excel export of the store's stock tab, with the same filters. */
+    public function export(StoreQueryService $storeQuery): BinaryFileResponse
     {
-        $filters = request()->only(['search', 'category', 'low_stock', 'status']);
+        $filters = request()->only(['search', 'category_id', 'company_id', 'supplier_id', 'power', 'status']);
 
-        return Inertia::render('inventory/Index', [
-            'items' => $this->inventoryService->list($filters, 30),
-            'categories' => collect(ItemCategory::cases())->map(fn ($c) => ['value' => $c->value, 'label' => $c->label()]),
-            'units' => collect(ItemUnit::cases())->map(fn ($u) => ['value' => $u->value, 'label' => $u->label()]),
-            'lowStockCount' => $this->inventoryService->lowStockCount(),
-            'totalValue' => $this->inventoryService->totalValue(),
-            'openOrdersCount' => $this->inventoryService->openOrdersCount(),
-            'filters' => $filters,
-        ]);
-    }
-
-    public function export()
-    {
-        $filters = request()->only(['search', 'category', 'low_stock', 'status']);
-
-        return Excel::download(new InventoryExport($this->inventoryService->all($filters)), 'inventory.xlsx');
+        return Excel::download(new InventoryExport($storeQuery->stockQuery($filters)->get()), 'inventory.xlsx');
     }
 
     public function store(Request $request): RedirectResponse
