@@ -117,12 +117,28 @@ class BookingService
         }
     }
 
+    /**
+     * The payment status follows the collected amount. Nothing collected
+     * never turns a booking paid by itself — even when its net due is 0 —
+     * an edit only keeps a booking that was already closed out at 0
+     * (written off from the pay screen) as paid.
+     */
+    private function resolvePayStatusOnUpdate(BookingData $data, Booking $current): PayStatus
+    {
+        if ($data->paidAmount <= 0) {
+            $wasWrittenOff = $current->pay_status === PayStatus::Paid && (float) $current->paid_amount <= 0;
+
+            return $wasWrittenOff ? PayStatus::Paid : PayStatus::Unpaid;
+        }
+
+        $netDue = max(0.0, $data->price - $data->discount - $data->insAmount);
+
+        return $data->paidAmount >= $netDue ? PayStatus::Paid : PayStatus::Partial;
+    }
+
     public function update(string $id, BookingData $data): Booking
     {
-        $netDue = max(0.0, $data->price - $data->discount - $data->insAmount);
-        $payStatus = $data->paidAmount >= $netDue
-            ? PayStatus::Paid
-            : ($data->paidAmount > 0 ? PayStatus::Partial : PayStatus::Unpaid);
+        $payStatus = $this->resolvePayStatusOnUpdate($data, $this->bookingRepository->findOrFail($id));
 
         $booking = $this->bookingRepository->update($id, [
             'patient_name' => $data->patientName,

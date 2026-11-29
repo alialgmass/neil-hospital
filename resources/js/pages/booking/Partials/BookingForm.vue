@@ -425,6 +425,17 @@ watch(
     () => (isLabs.value ? recalcLabsPrice() : recalcPrice()),
 );
 
+// A new booking opened prefilled (e.g. from a call-center pre-booking) starts
+// with a service already chosen — the watchers above never fire for it, so
+// fill the service name, price and labs line items once here.
+if (isCreating.value && form.service_id) {
+    if (isLabs.value && form.service_ids.length === 0) {
+        form.service_ids = [form.service_id];
+    } else if (!isLabs.value) {
+        recalcPrice();
+    }
+}
+
 function submit() {
     const method = props.submitMethod === 'put' ? form.put : form.post;
     method.call(form, props.submitUrl, {

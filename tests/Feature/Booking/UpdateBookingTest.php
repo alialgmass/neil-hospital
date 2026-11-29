@@ -8,6 +8,7 @@ use Modules\Accounting\Enums\AccountGroup;
 use Modules\Accounting\Enums\AccountNature;
 use Modules\Accounting\Models\Account;
 use Modules\Booking\Models\Booking;
+use Modules\Booking\Models\Service;
 use Modules\Surgery\Models\OrBed;
 use Modules\Surgery\Models\OrRoom;
 use Modules\Surgery\Models\Surgery;
@@ -148,6 +149,62 @@ class UpdateBookingTest extends TestCase
         $this->assertDatabaseHas('bookings', [
             'id' => $booking->id,
             'pay_status' => 'partial',
+        ]);
+    }
+
+    public function test_editing_an_unpaid_booking_with_zero_net_due_keeps_it_unpaid(): void
+    {
+        $booking = $this->createBooking(['price' => 0]);
+
+        $this->actingAs($this->user)
+            ->put("/booking/{$booking->id}", $this->basePayload([
+                'patient_name' => 'اسم معدل',
+                'price' => 0,
+                'paid_amount' => 0,
+            ]))
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('bookings', [
+            'id' => $booking->id,
+            'patient_name' => 'اسم معدل',
+            'pay_status' => 'unpaid',
+        ]);
+    }
+
+    public function test_editing_a_booking_written_off_at_zero_keeps_it_paid(): void
+    {
+        $booking = $this->createBooking(['pay_status' => 'paid', 'paid_amount' => 0]);
+
+        $this->actingAs($this->user)
+            ->put("/booking/{$booking->id}", $this->basePayload([
+                'patient_name' => 'اسم معدل',
+                'paid_amount' => 0,
+                'pay_status' => 'paid',
+            ]))
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('bookings', [
+            'id' => $booking->id,
+            'pay_status' => 'paid',
+        ]);
+    }
+
+    public function test_update_fills_a_missing_service_name_from_the_service(): void
+    {
+        $service = Service::create(['name' => 'كشف عام', 'dept' => 'clinic', 'price' => 150, 'one_eye_price' => 150]);
+        $booking = $this->createBooking(['service_id' => $service->id, 'service_name' => '']);
+
+        $this->actingAs($this->user)
+            ->put("/booking/{$booking->id}", $this->basePayload([
+                'service_id' => $service->id,
+                'service_name' => '',
+            ]))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('bookings', [
+            'id' => $booking->id,
+            'service_name' => 'كشف عام',
         ]);
     }
 

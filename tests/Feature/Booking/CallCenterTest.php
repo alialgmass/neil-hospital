@@ -13,6 +13,7 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\CallLog;
 use Modules\Booking\Models\InsuranceCompany;
 use Modules\Booking\Models\PreBooking;
+use Modules\Booking\Models\Service;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -155,6 +156,32 @@ class CallCenterTest extends TestCase
         $this->assertSame($this->reception->id, $preBooking->handled_by);
 
         $this->get('/booking')->assertInertia(fn (Assert $page) => $page->has('preBookings', 0));
+    }
+
+    public function test_converting_a_cash_pre_booking_records_its_service_on_the_booking(): void
+    {
+        $service = Service::create(['name' => 'كشف عام', 'dept' => 'clinic', 'price' => 200, 'one_eye_price' => 200]);
+
+        $this->actingAs($this->agent)
+            ->post('/call-center/pre-bookings', $this->preBookingPayload(['service_id' => $service->id]))
+            ->assertSessionHasNoErrors();
+
+        $preBooking = PreBooking::sole();
+
+        // The prefilled reception form submits the service id without its name.
+        $this->actingAs($this->reception)->post('/booking', [
+            'pre_booking_id' => $preBooking->id,
+            'patient_name' => 'سارة محمود', 'patient_phone' => '01012345678', 'dept' => 'clinic', 'eye_side' => 'OD',
+            'service_id' => $service->id, 'service_name' => '',
+            'visit_date' => $preBooking->preferred_date->toDateString(), 'discount' => 0, 'ins_amount' => 0,
+            'paid_amount' => 0, 'pay_method' => 'cash', 'pay_status' => 'unpaid', 'status' => 'waiting',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $booking = Booking::sole();
+        $this->assertSame($service->id, $booking->service_id);
+        $this->assertSame('كشف عام', $booking->service_name);
+        $this->assertEquals(200.0, (float) $booking->price);
+        $this->assertSame(PreBookingStatus::Converted, $preBooking->fresh()->status);
     }
 
     public function test_agent_attaches_insurance_company_to_pre_booking_and_reception_sees_it(): void

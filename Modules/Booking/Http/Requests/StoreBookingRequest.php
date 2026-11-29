@@ -8,6 +8,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Admin\Enums\SystemModule;
 use Modules\Booking\Enums\PayMethod;
+use Modules\Booking\Models\Service;
 use Modules\Booking\Services\ServicePricingService;
 use Modules\Surgery\Services\SurgeryService;
 
@@ -53,6 +54,8 @@ class StoreBookingRequest extends FormRequest
         // client-supplied `services` array for any other department.
         $this->merge(['services' => []]);
 
+        $this->mergeServiceName();
+
         $canEditPrices = $this->canEditPrices();
 
         $price = app(ServicePricingService::class)->priceFor(
@@ -67,6 +70,26 @@ class StoreBookingRequest extends FormRequest
         } elseif (! $canEditPrices) {
             // A typed price is price editing — without the permission it is never trusted.
             $this->merge(['price' => 0.0]);
+        }
+    }
+
+    /**
+     * The service name is taken from the selected service, never from the
+     * client — a form opened prefilled (e.g. from a call-center pre-booking)
+     * submits the service id without its name.
+     */
+    private function mergeServiceName(): void
+    {
+        $serviceId = $this->input('service_id');
+
+        if (blank($serviceId) || ! is_string($serviceId)) {
+            return;
+        }
+
+        $name = Service::whereKey($serviceId)->value('name');
+
+        if ($name !== null) {
+            $this->merge(['service_name' => $name]);
         }
     }
 

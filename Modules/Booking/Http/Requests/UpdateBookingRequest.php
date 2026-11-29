@@ -10,6 +10,7 @@ use Modules\Admin\Enums\SystemModule;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
+use Modules\Booking\Models\Service;
 use Modules\Booking\Services\ServicePricingService;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Surgery\Services\SurgeryService;
@@ -60,6 +61,8 @@ class UpdateBookingRequest extends FormRequest
         // client-supplied `services` array for any other department.
         $this->merge(['services' => []]);
 
+        $this->mergeServiceName();
+
         if ($keepsClientPrice) {
             return;
         }
@@ -78,6 +81,25 @@ class UpdateBookingRequest extends FormRequest
         } elseif (! $canEditPrices) {
             // No configured price and no right to type one: the stored price stands.
             $this->merge(['price' => Booking::find($this->route('id'))?->price ?? 0.0]);
+        }
+    }
+
+    /**
+     * The service name is taken from the selected service, never from the
+     * client, so a booking saved without one is repaired on edit.
+     */
+    private function mergeServiceName(): void
+    {
+        $serviceId = $this->input('service_id');
+
+        if (blank($serviceId) || ! is_string($serviceId)) {
+            return;
+        }
+
+        $name = Service::whereKey($serviceId)->value('name');
+
+        if ($name !== null) {
+            $this->merge(['service_name' => $name]);
         }
     }
 
