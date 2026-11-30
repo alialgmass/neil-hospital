@@ -116,6 +116,48 @@ class Doctor extends Model
     }
 
     /**
+     * Bring the debt incurred against a booking to exactly $target — incur
+     * only the difference, or give back the excess — so the same booking can
+     * be written off from several places (creation, the pay screen, surgery
+     * supplies recorded afterwards) without stacking the debt twice.
+     */
+    public function syncDebtForBooking(string $bookingId, float $target): void
+    {
+        $target = round(max(0.0, $target), 2);
+
+        $incurredRows = $this->debtSettlements()
+            ->where('booking_id', $bookingId)
+            ->where('type', DebtEntryType::Incurred->value);
+
+        $incurred = round((float) (clone $incurredRows)->sum('amount'), 2);
+        $difference = round($target - $incurred, 2);
+
+        if ($difference === 0.0) {
+            return;
+        }
+
+        if ($difference > 0) {
+            $this->incurDebt($difference);
+        } else {
+            $giveBack = min(-$difference, max(0.0, (float) $this->doctor_debt_balance));
+
+            if ($giveBack > 0) {
+                $this->decrement('doctor_debt_balance', round($giveBack, 2));
+            }
+        }
+
+        $incurredRows->delete();
+
+        if ($target > 0) {
+            $this->debtSettlements()->create([
+                'booking_id' => $bookingId,
+                'amount' => $target,
+                'type' => DebtEntryType::Incurred,
+            ]);
+        }
+    }
+
+    /**
      * Void the debt booked against a specific booking because the money it
      * was booked for actually arrived.
      *

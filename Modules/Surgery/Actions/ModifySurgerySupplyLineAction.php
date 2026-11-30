@@ -160,7 +160,9 @@ class ModifySurgerySupplyLineAction
             ->whereNull('reversal_of_id')
             ->exists();
 
-        if ($hasPostedDues) {
+        // A case collected nothing on still carries its supplies as the
+        // doctor's debt, which must follow the edited supply total too.
+        if ($hasPostedDues || (float) $booking->paid_amount <= 0) {
             $this->syncBookingDoctorDues->execute($booking);
         }
     }

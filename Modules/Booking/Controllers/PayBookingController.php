@@ -8,11 +8,15 @@ use Illuminate\Http\Request;
 use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Actions\AutoPostDoctorDuesAction;
+use Modules\Accounting\Enums\JournalSource;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
+use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Models\Doctor;
+use Modules\Doctor\Models\DoctorDebtSettlement;
 use Modules\Doctor\Services\DoctorClaimsService;
 
 class PayBookingController extends Controller
@@ -104,7 +108,7 @@ class PayBookingController extends Controller
             $doctor = Doctor::find($booking->doctor_id);
 
             if ($doctor) {
-                $drShare = $this->doctorClaimsService->computeShareForPayment($doctor, $booking, $paymentAmount, $isFirstPayment);
+                $drShare = $this->shareForThisPayment($doctor, $booking, $newPaidTotal);
 
                 // Once the booking is collected in full, the debt that was
                 // booked against this doctor *for this very booking* no longer
@@ -179,14 +183,41 @@ class PayBookingController extends Controller
                 // Department-specific rule, shared with CreateBookingAction so a
                 // booking can never incur two different debts depending on
                 // which screen closed it out.
-                $debt = $this->doctorClaimsService->debtForZeroPayment($booking);
-
-                if ($debt > 0) {
-                    $doctor->incurDebtForBooking($booking->id, $debt);
-                }
+                $doctor->syncDebtForBooking($booking->id, $this->doctorClaimsService->debtForZeroPayment($booking));
             }
         }
 
         return back()->with('success', 'تم تسجيل الحجز كغير محصَّل — أصبح المبلغ ديناً على الطبيب.');
+    }
+
+    /**
+     * The doctor's share owed for this payment: their share of everything
+     * collected so far (computed as one single payment, so the center revenue
+     * and the dev-fund fee are each deducted exactly once) minus what this
+     * booking has already accrued to them — posted dues plus any part of an
+     * earlier share diverted to settle old debt.
+     *
+     * Computing per instalment instead deducted the cut from the first
+     * instalment only (capped at 0), so whatever was collected afterwards —
+     * or a first instalment taken at booking creation — reached the doctor
+     * in full, without the center revenue or dev-fund deduction.
+     */
+    private function shareForThisPayment(Doctor $doctor, Booking $booking, float $newPaidTotal): float
+    {
+        $cumulativeShare = $this->doctorClaimsService->computeShareForPayment($doctor, $booking, $newPaidTotal, true);
+
+        $postedDues = (float) JournalEntry::where('reference', $booking->file_no)
+            ->where('source', JournalSource::DOCTOR_SHIFT->value)
+            ->where('idempotency_key', 'like', "doctor_dues:{$booking->file_no}:%")
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->sum('amount');
+
+        $settledDebt = (float) DoctorDebtSettlement::where('booking_id', $booking->id)
+            ->where('doctor_id', $doctor->id)
+            ->where('type', DebtEntryType::Settled->value)
+            ->sum('amount');
+
+        return max(0.0, round($cumulativeShare - $postedDues - $settledDebt, 2));
     }
 }

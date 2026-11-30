@@ -155,10 +155,6 @@ class CreateBookingAction
         // Department-specific rule, shared with the pay screen so a booking
         // closed out at creation and the same booking closed out from
         // PayBookingController::writeOffAsDoctorDebt() can never disagree.
-        $debt = $this->doctorClaimsService->debtForZeroPayment($booking);
-
-        if ($debt > 0) {
-            $doctor->incurDebtForBooking($booking->id, $debt);
-        }
+        $doctor->syncDebtForBooking($booking->id, $this->doctorClaimsService->debtForZeroPayment($booking));
     }
 }

@@ -821,9 +821,12 @@ const isDeleteModalOpen = computed({
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center justify-end gap-2">
-                    <!-- Pay button — only for users with booking.pay and not fully paid -->
+                    <!-- Pay button — not fully paid and not an insurance-company booking -->
                     <button
-                        v-if="(row as Booking).pay_status !== 'paid'"
+                        v-if="
+                            (row as Booking).pay_status !== 'paid' &&
+                            !isInsuranceBooking(row as Booking)
+                        "
                         type="button"
                         :title="canPay ? 'تسجيل دفعة' : NO_PERMISSION_TITLE"
                         :disabled="!canPay"

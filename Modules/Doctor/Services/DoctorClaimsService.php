@@ -268,18 +268,20 @@ class DoctorClaimsService
      * What a zero-payment write-off puts on the doctor — only the cost the
      * booking actually assigns to them, never the whole uncollected price.
      *
-     * surgery   — supplies (items + بنود) and the delegated/anesthesia
-     *             doctors' declared fees: the exact pair the share
-     *             calculation deducts, so a written-off case mirrors a paid
-     *             one instead of charging the doctor for the whole price.
+     * surgery   — supplies (items + بنود), the delegated/anesthesia doctors'
+     *             declared fees and the dev-treasury fee: exactly what the
+     *             share calculation deducts, so a written-off case mirrors a
+     *             paid one instead of charging the doctor for the whole price.
      * laser/lasik — the service's own price for the booked side plus the
      *             dev-treasury fee, the same pair their share deducts.
      *
-     * Capped at the outstanding amount so a partly-paid booking can never
-     * push a doctor past what was expected to be collected. Departments
-     * without a rule of their own (clinic/labs) and services with no
-     * configured center price keep the legacy "outstanding less dev fee"
-     * behaviour rather than silently dropping to no debt at all.
+     * These are the hospital's own cut, so they are owed in full whatever
+     * price was agreed with the patient — a surgery booked at 0, or a laser
+     * session priced at exactly the center price, still leaves the supplies
+     * and the dev-treasury fee unrecovered. Whatever was already collected
+     * is netted off. Departments without a rule of their own (clinic/labs)
+     * and services with no configured center price keep the legacy
+     * "outstanding less dev fee" behaviour.
      */
     public function debtForZeroPayment(Booking $booking): float
     {
@@ -287,15 +289,7 @@ class DoctorClaimsService
             return 0.0;
         }
 
-        $outstanding = $this->outstandingFor($booking);
-
-        if ($outstanding <= 0.0) {
-            return 0.0;
-        }
-
         $dept = $booking->dept->value;
-        $devFee = $this->resolveDevFee($booking->service_id);
-        $legacy = max(0.0, round($outstanding - $devFee, 2));
 
         // Pentacam never generates a doctor fee (see doComputeDrShare()), so
         // there is nothing for a zero payment to assign to the doctor.
@@ -303,19 +297,26 @@ class DoctorClaimsService
             return 0.0;
         }
 
+        $devFee = $this->resolveDevFee($booking->service_id);
+        $collected = (float) $booking->paid_amount;
+
         if ($dept === Department::Surgery->value) {
-            return min($outstanding, $this->supplyTotalFor($booking->id) + $this->delegatedTotal($booking->id));
+            $hospitalCut = $this->supplyTotalFor($booking->id) + $this->delegatedTotal($booking->id) + $devFee;
+
+            return max(0.0, round($hospitalCut - $collected, 2));
         }
 
         if (in_array($dept, [Department::Laser->value, Department::Lasik->value], true)) {
             $centerPrice = $this->centerPriceFor($booking->service_id, $booking->eye_side);
 
-            return $centerPrice !== null
-                ? min($outstanding, round($centerPrice + $devFee, 2))
-                : $legacy;
+            if ($centerPrice !== null) {
+                return max(0.0, round($centerPrice + $devFee - $collected, 2));
+            }
         }
 
-        return $legacy;
+        $outstanding = $this->outstandingFor($booking);
+
+        return $outstanding > 0.0 ? max(0.0, round($outstanding - $devFee, 2)) : 0.0;
     }
 
     /**

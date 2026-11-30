@@ -7,6 +7,7 @@ use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
 use Modules\Booking\Enums\PayMethod;
+use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
 use Modules\Doctor\Enums\DebtEntryType;
@@ -58,6 +59,12 @@ class SyncBookingDoctorDuesAction
             return;
         }
 
+        if ($this->isUncollectedCase($booking)) {
+            $this->syncUncollectedDebt($booking);
+
+            return;
+        }
+
         if (! $booking->canAccrueDoctorDues() || $booking->defersDoctorDuesUntilCompletion()) {
             return;
         }
@@ -104,6 +111,37 @@ class SyncBookingDoctorDuesAction
             date: $date,
             idempotencyKey: "doctor_dues:{$booking->file_no}:adjust:".(clone $duesEntries)->count().":{$target}",
         );
+    }
+
+    /**
+     * A cash case where nothing was collected and the doctor carries the
+     * hospital's cut as debt instead of earning dues: either closed out by a
+     * zero-payment write-off, or still open with debt already incurred at
+     * creation (see CreateBookingAction::recordDoctorDebtIfUnpaid()).
+     */
+    private function isUncollectedCase(Booking $booking): bool
+    {
+        if ((float) $booking->paid_amount > 0
+            || $booking->doctor_id === null
+            || $this->doctorClaimsService->isInsuranceCase($booking)) {
+            return false;
+        }
+
+        return $booking->pay_status === PayStatus::Paid
+            || DoctorDebtSettlement::where('booking_id', $booking->id)
+                ->where('type', DebtEntryType::Incurred->value)
+                ->exists();
+    }
+
+    /**
+     * The debt depends on figures that can arrive after the write-off — a
+     * surgery's supplies are recorded once it is performed — so it is
+     * recomputed here rather than frozen at the moment of the write-off.
+     */
+    private function syncUncollectedDebt(Booking $booking): void
+    {
+        Doctor::find($booking->doctor_id)
+            ?->syncDebtForBooking($booking->id, $this->doctorClaimsService->debtForZeroPayment($booking));
     }
 
     private function targetDues(Booking $booking, ?Doctor $doctor): float
