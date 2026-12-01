@@ -12,10 +12,9 @@ use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingService;
+use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
-use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Services\DoctorClaimsService;
 use Modules\Insurance\Models\InsuranceClaim;
 use Modules\Insurance\Models\PatientCashEntry;
 use Modules\Insurance\Models\PriceList;
@@ -32,9 +31,9 @@ class CreateBookingAction
         private readonly AutoPostDevelopmentFeeAction $autoPostDevelopmentFee,
         private readonly ActivityLogService $activityLog,
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
-        private readonly DoctorClaimsService $doctorClaimsService,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
+        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     public function execute(BookingData $data, int $createdBy): Booking
@@ -110,7 +109,7 @@ class CreateBookingAction
         }
 
         // Business rule: when the patient pays nothing on a cash booking,
-        // the full service price (net of the dev-treasury fee) becomes a
+        // the cost the booking assigns to the doctor becomes a
         // debt owed by the doctor, settled out of their future dues.
         $this->recordDoctorDebtIfUnpaid($booking);
 
@@ -127,8 +126,8 @@ class CreateBookingAction
 
     /**
      * When a cash booking with a doctor is created with paid_amount = 0
-     * (patient paid nothing), the service price — after the dev-treasury
-     * fee deduction, same base as the doctor's fee computation — becomes a
+     * (patient paid nothing), the cost the booking assigns to the doctor
+     * (see DoctorClaimsService::debtForZeroPayment()) becomes a
      * debt on the doctor, to be deducted from their future dues.
      *
      * Insurance/contract bookings (pay_method) are excluded: those are
@@ -146,15 +145,9 @@ class CreateBookingAction
             return;
         }
 
-        $doctor = Doctor::whereKey($booking->doctor_id)->first();
-
-        if (! $doctor) {
-            return;
-        }
-
         // Department-specific rule, shared with the pay screen so a booking
         // closed out at creation and the same booking closed out from
         // PayBookingController::writeOffAsDoctorDebt() can never disagree.
-        $doctor->syncDebtForBooking($booking->id, $this->doctorClaimsService->debtForZeroPayment($booking));
+        $this->syncBookingDoctorDebt->execute($booking);
     }
 }

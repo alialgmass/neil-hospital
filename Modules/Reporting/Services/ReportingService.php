@@ -103,8 +103,19 @@ class ReportingService
             ->pluck('booking_id')
             ->flip();
 
+        // A written-off booking's own debt absorbed by earned dues when it
+        // arose (see Doctor::syncDebtForBooking()) — deducted like the
+        // claims statement does.
+        $debtOffset = DB::table('doctor_debt_settlements')
+            ->when($doctorId, fn ($q, $v) => $q->where('doctor_id', $v))
+            ->where('type', 'offset')
+            ->select('doctor_id', 'booking_id', DB::raw('SUM(amount) as total'))
+            ->groupBy('doctor_id', 'booking_id')
+            ->get()
+            ->keyBy(fn ($row) => "{$row->doctor_id}:{$row->booking_id}");
+
         $rows = $bookings->groupBy('doctor_id')
-            ->map(function ($doctorBookings, $doctorId) use ($doctors, $debtSettled, $debtIncurred) {
+            ->map(function ($doctorBookings, $doctorId) use ($doctors, $debtSettled, $debtIncurred, $debtOffset) {
                 $doctor = $doctors->get($doctorId);
                 if (! $doctor) {
                     return null;
@@ -130,6 +141,10 @@ class ReportingService
 
                     return max(0.0, round($share - $settled, 2));
                 });
+
+                $doctorClaim = max(0.0, $doctorClaim - (float) $doctorBookings->sum(
+                    fn ($booking) => (float) ($debtOffset->get("{$doctor->id}:{$booking->id}")->total ?? 0)
+                ));
 
                 return (object) [
                     'doctor_id' => $doctor->id,

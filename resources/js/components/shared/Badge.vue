@@ -74,7 +74,10 @@ const variantConfig: Record<
         classes: 'bg-hospital-success text-white',
         defaultLabel: 'نشط',
     },
-    inactive: { classes: 'bg-hospital-text-3 text-white', defaultLabel: 'معطل' },
+    inactive: {
+        classes: 'bg-hospital-text-3 text-white',
+        defaultLabel: 'معطل',
+    },
     draft: {
         classes: 'bg-hospital-text-2 text-white',
         defaultLabel: 'غير مسددة',
@@ -114,6 +117,6 @@ const variantConfig: Record<
         ]"
     >
         <span v-if="dot" class="h-1.5 w-1.5 rounded-full bg-current" />
-        {{ label || variantConfig[variant].defaultLabel }}
+        <slot>{{ label || variantConfig[variant].defaultLabel }}</slot>
     </span>
 </template>

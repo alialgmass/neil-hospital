@@ -69,7 +69,7 @@ class DailyEntriesCorrectionTest extends TestCase
         app(UpdateSurgeryStatusAction::class)->execute($surgery->id, 'completed');
 
         $entry = $this->doctorDues($booking)->sole();
-        $this->assertEquals(6565.0, (float) $entry->amount); // 9,000 − 2,385 − 50
+        $this->assertEquals(6615.0, (float) $entry->amount); // 9,000 − 2,385 (the dev fee is the center's)
         $this->assertSame(Account::where('code', '5120')->value('id'), $entry->debit_account_id);
         $this->assertSame(app(SubledgerAccountResolver::class)->forDoctor($doctor->id), $entry->credit_account_id);
         $this->assertSame(0, JournalEntry::where('reference', $booking->file_no)->whereNotNull('reversed_at')->count());

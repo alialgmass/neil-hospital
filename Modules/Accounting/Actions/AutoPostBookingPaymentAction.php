@@ -3,21 +3,18 @@
 namespace Modules\Accounting\Actions;
 
 use App\Enums\Department;
-use Illuminate\Support\Facades\Log;
 use Modules\Accounting\Enums\AccountCode;
-use Modules\Accounting\Enums\AccountGroup;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Enums\TreasuryType;
-use Modules\Accounting\Exceptions\AccountingException;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\AccountResolver;
+use Modules\Accounting\Services\BookingRevenueAccount;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\TreasuryService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
-use Modules\Booking\Models\Service;
 
 class AutoPostBookingPaymentAction
 {
@@ -25,6 +22,7 @@ class AutoPostBookingPaymentAction
         private readonly TreasuryService $treasuryService,
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
+        private readonly BookingRevenueAccount $bookingRevenueAccount,
     ) {}
 
     /**
@@ -50,10 +48,12 @@ class AutoPostBookingPaymentAction
 
         $paidAmount = (float) $booking->paid_amount;
 
-        $alreadyPosted = (float) JournalEntry::whereIn('source', [
+        // The development-fund entries share this source/reference but are
+        // not collected revenue — counting them under-posted the next payment.
+        $alreadyPosted = (float) AutoPostDevelopmentFeeAction::excludeFromRevenue(JournalEntry::whereIn('source', [
             JournalSource::BOOKING->value,
             JournalSource::AUTO_BOOKING->value,
-        ])
+        ]))
             ->where('reference', $booking->file_no)
             ->whereNull('reversed_at')
             ->sum('amount');
@@ -87,7 +87,7 @@ class AutoPostBookingPaymentAction
         $debitAccId = $this->accountResolver->id($this->debitAccountCode($booking));
 
         // 3. Determine credit account (revenue by dept or service-specific)
-        $creditAccId = $this->findRevenueAccountId($booking);
+        $creditAccId = $this->bookingRevenueAccount->idFor($booking);
 
         $this->journalService->record([
             'date' => $date,
@@ -121,10 +121,10 @@ class AutoPostBookingPaymentAction
             return;
         }
 
-        $revenueEntries = JournalEntry::whereIn('source', [
+        $revenueEntries = AutoPostDevelopmentFeeAction::excludeFromRevenue(JournalEntry::whereIn('source', [
             JournalSource::BOOKING->value,
             JournalSource::AUTO_BOOKING->value,
-        ])->where('reference', $booking->file_no);
+        ]))->where('reference', $booking->file_no);
 
         if (! (clone $revenueEntries)->exists()) {
             return;
@@ -172,7 +172,7 @@ class AutoPostBookingPaymentAction
             'date' => $date,
             'description' => $this->narration('تعديل إيراد حجز', $booking, $toPost),
             'debit_account_id' => $this->accountResolver->id($this->debitAccountCode($booking)),
-            'credit_account_id' => $this->findRevenueAccountId($booking),
+            'credit_account_id' => $this->bookingRevenueAccount->idFor($booking),
             'amount' => $toPost,
             'source' => JournalSource::BOOKING,
             'reference' => $booking->file_no,
@@ -205,39 +205,6 @@ class AutoPostBookingPaymentAction
             PayMethod::Card, PayMethod::Transfer => AccountCode::BANK,
             default => AccountCode::CASH,
         };
-    }
-
-    private function findRevenueAccountId(Booking $booking): string
-    {
-        // Service-specific revenue account takes priority — but only if it's
-        // a valid, active, postable revenue account. Otherwise fall back to
-        // the dept default and log the misconfiguration instead of posting
-        // to a bad account.
-        if ($booking->service_id) {
-            $serviceAccountId = $booking->service?->revenue_account_id
-                ?? Service::whereKey($booking->service_id)->value('revenue_account_id');
-
-            if ($serviceAccountId) {
-                try {
-                    $account = $this->accountResolver->mustBePostableAndActive($serviceAccountId);
-
-                    if ($account->group !== AccountGroup::Revenues) {
-                        throw new AccountingException("Service revenue_account_id {$account->code} is not a revenue account.");
-                    }
-
-                    return $account->id;
-                } catch (AccountingException $e) {
-                    Log::warning('Invalid service.revenue_account_id override — falling back to dept revenue account.', [
-                        'service_id' => $booking->service_id,
-                        'booking_file_no' => $booking->file_no,
-                        'error' => $e->getMessage(),
-                    ]);
-                }
-            }
-        }
-
-        // Fall back to dept-level account per guide chart
-        return $this->accountResolver->id(AccountCode::deptRevenueCode($booking->dept));
     }
 
     private function costCenter(Department $dept): CostCenter

@@ -14,9 +14,8 @@ use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
-use Modules\Doctor\Enums\DebtEntryType;
+use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Models\DoctorDebtSettlement;
 use Modules\Doctor\Services\DoctorClaimsService;
 
 class PayBookingController extends Controller
@@ -27,6 +26,7 @@ class PayBookingController extends Controller
         private readonly AutoPostDoctorDuesAction $autoPostDoctorDues,
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly PostDelegatedDoctorDuesForPaymentAction $postDelegatedDues,
+        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     public function __invoke(Request $request, string $id): RedirectResponse
@@ -116,25 +116,25 @@ class PayBookingController extends Controller
                 // than netting it off the share, which used to leave a
                 // fully-paid case still showing a "خصم مديونية الطبيب" line.
                 if ($payStatus === PayStatus::Paid) {
-                    $doctor->releaseDebtForBooking($booking->id);
+                    $this->syncBookingDoctorDebt->release($booking, $doctor);
                 }
 
                 // Debt raised by *other* still-unpaid cases is different: it is
                 // a real outstanding liability, so it is settled out of this
-                // share before the rest is posted as dues. Logged per booking
-                // (DoctorDebtSettlement) so the claims report can net it out of
-                // "مستحق" instead of double-counting it.
-                // The released debt is never taken out of the share: it was
-                // only a placeholder for money that has now been collected.
-                $settled = $drShare > 0 ? $doctor->settleDebtForBooking($booking->id, $drShare) : 0.0;
-                $netShare = $drShare - $settled;
+                // share. Logged per booking (DoctorDebtSettlement) so the claims
+                // report nets it out of "مستحق". The ledger already carries that
+                // debt (SyncBookingDoctorDebtAction), so the dues are posted in
+                // full — posting them net would deduct the debt twice.
+                if ($drShare > 0) {
+                    $doctor->settleDebtForBooking($booking->id, $drShare);
+                }
 
                 // Surgery: accrued once, net of supplies, on completion
                 // (SyncBookingDoctorDuesAction) — never gross-then-reversed.
-                if ($netShare > 0 && ! $booking->defersDoctorDuesUntilCompletion()) {
+                if ($drShare > 0 && ! $booking->defersDoctorDuesUntilCompletion()) {
                     $this->autoPostDoctorDues->execute(
                         dept: $booking->dept,
-                        amount: $netShare,
+                        amount: $drShare,
                         doctorId: $doctor->id,
                         doctorName: $doctor->name,
                         reference: $booking->file_no,
@@ -153,9 +153,9 @@ class PayBookingController extends Controller
     /**
      * Explicitly record that nothing will be collected on this booking: the
      * booking closes out (pay_status → paid, nothing owed by the patient
-     * anymore) and, for direct-pay methods, whatever the hospital was
-     * expecting to collect (net of discount/insurance already applied and
-     * the dev-treasury fee) becomes debt on the doctor instead — same rule
+     * anymore) and, for direct-pay methods, the cost the booking assigns
+     * to the doctor (see DoctorClaimsService::debtForZeroPayment()) becomes
+     * debt on the doctor instead — same rule
      * as an unpaid cash booking at creation, just triggered from the pay
      * screen. Third-party bookings (insurance/contract) never incur this
      * debt: their doctor fee already accrues independently through
@@ -183,7 +183,7 @@ class PayBookingController extends Controller
                 // Department-specific rule, shared with CreateBookingAction so a
                 // booking can never incur two different debts depending on
                 // which screen closed it out.
-                $doctor->syncDebtForBooking($booking->id, $this->doctorClaimsService->debtForZeroPayment($booking));
+                $this->syncBookingDoctorDebt->execute($booking);
             }
         }
 
@@ -192,15 +192,13 @@ class PayBookingController extends Controller
 
     /**
      * The doctor's share owed for this payment: their share of everything
-     * collected so far (computed as one single payment, so the center revenue
-     * and the dev-fund fee are each deducted exactly once) minus what this
-     * booking has already accrued to them — posted dues plus any part of an
-     * earlier share diverted to settle old debt.
+     * collected so far (computed as one single payment, so the center's cut
+     * is deducted exactly once) minus the dues already posted for this booking.
      *
      * Computing per instalment instead deducted the cut from the first
      * instalment only (capped at 0), so whatever was collected afterwards —
      * or a first instalment taken at booking creation — reached the doctor
-     * in full, without the center revenue or dev-fund deduction.
+     * in full, without the center's cut.
      */
     private function shareForThisPayment(Doctor $doctor, Booking $booking, float $newPaidTotal): float
     {
@@ -213,11 +211,6 @@ class PayBookingController extends Controller
             ->whereNull('reversal_of_id')
             ->sum('amount');
 
-        $settledDebt = (float) DoctorDebtSettlement::where('booking_id', $booking->id)
-            ->where('doctor_id', $doctor->id)
-            ->where('type', DebtEntryType::Settled->value)
-            ->sum('amount');
-
-        return max(0.0, round($cumulativeShare - $postedDues - $settledDebt, 2));
+        return max(0.0, round($cumulativeShare - $postedDues, 2));
     }
 }

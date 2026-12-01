@@ -22,8 +22,9 @@ use Tests\TestCase;
 
 /**
  * Lasik follows the laser rule exactly: the doctor's share is the paid amount
- * minus the service's own price for the booked side (and the dev-treasury fee,
- * netted upstream), never a percentage of it and never reduced by supplies.
+ * minus the service's own price for the booked side (the dev-treasury fee
+ * comes out of the center's revenue, never the doctor's share), never a
+ * percentage of it and never reduced by supplies.
  *
  * The point of this test is that the claims report (computeDrShare) and the
  * payment path (computeShareForPayment) now agree for lasik — they disagreed
@@ -112,12 +113,12 @@ class DoctorLasikShareTest extends TestCase
     {
         $service = app(DoctorClaimsService::class);
 
-        // OD → one_eye_price 4000. Paid 6000 less dev fee 200 = 5800, minus
-        // the 4000 service price leaves 1800 for the doctor.
+        // OD → one_eye_price 4000. Paid 6000 minus the 4000 service price
+        // leaves 2000 for the doctor.
         $fromPayment = $service->computeShareForPayment($this->doctor, $this->booking, 6000.0, true);
         $fromReport = $service->computeDrShare($this->doctor, $this->reportRow($this->booking, ['pay_method' => 'cash']));
 
-        $this->assertEquals(1800.0, $fromPayment);
+        $this->assertEquals(2000.0, $fromPayment);
         $this->assertEquals($fromPayment, $fromReport);
     }
 
@@ -134,7 +135,7 @@ class DoctorLasikShareTest extends TestCase
         $share = $this->claims()
             ->computeDrShare($this->doctor, $this->reportRow($this->booking, ['pay_method' => 'cash']));
 
-        $this->assertEquals(1800.0, $share);
+        $this->assertEquals(2000.0, $share);
     }
 
     public function test_lasik_uses_both_eyes_price_for_an_ou_booking(): void
@@ -144,7 +145,7 @@ class DoctorLasikShareTest extends TestCase
         $share = $this->claims()
             ->computeDrShare($this->doctor, $this->reportRow($this->booking, ['pay_method' => 'cash']));
 
-        // OU → both_eyes_price 7000. 5800 − 7000 floors at 0.
+        // OU → both_eyes_price 7000. 6000 − 7000 floors at 0.
         $this->assertEquals(0.0, $share);
     }
 
@@ -172,19 +173,19 @@ class DoctorLasikShareTest extends TestCase
         $row = app(DoctorClaimsService::class)
             ->calculateClaims($this->doctor->id, '2026-01-01', '2026-12-31')['rows'][0];
 
-        $this->assertEquals(1800.0, $row['dr_share']);
+        $this->assertEquals(2000.0, $row['dr_share']);
         $this->assertEquals(0.0, $row['debt_incurred']);
     }
 
     public function test_lasik_claims_use_the_collected_amount_when_the_price_is_the_service_price(): void
     {
         // Booking price = the service's own one-eye price; the patient paid
-        // 6000 on top of it at the pay screen. Doctor keeps 6000 − 4000 − 200.
+        // 6000 on top of it at the pay screen. Doctor keeps 6000 − 4000.
         $this->booking->update(['price' => 4000, 'paid_amount' => 6000]);
 
         $row = $this->claims()->calculateClaims($this->doctor->id, '2026-01-01', '2026-12-31')['rows'][0];
 
-        $this->assertEquals(1800.0, $row['dr_share']);
+        $this->assertEquals(2000.0, $row['dr_share']);
     }
 
     public function test_laser_claims_use_the_collected_amount_when_the_price_is_the_service_price(): void
@@ -201,8 +202,8 @@ class DoctorLasikShareTest extends TestCase
 
         $row = $this->claims()->calculateClaims($this->doctor->id, '2026-01-01', '2026-12-31')['rows'][0];
 
-        // 2500 − 1800 − 50
-        $this->assertEquals(650.0, $row['dr_share']);
+        // 2500 − 1800
+        $this->assertEquals(700.0, $row['dr_share']);
     }
 
     public function test_lasik_delegation_is_still_deducted_from_the_primary_doctor(): void
@@ -220,7 +221,8 @@ class DoctorLasikShareTest extends TestCase
         $share = app(DoctorClaimsService::class)
             ->computeShareForPayment($this->doctor, $this->booking, 6000.0, true);
 
-        $this->assertEquals(1500.0, $share);
+        // 6000 − 4000 service price − 300 delegated.
+        $this->assertEquals(1700.0, $share);
     }
 
     public function test_lasik_installments_only_deduct_the_service_price_once(): void
@@ -228,11 +230,11 @@ class DoctorLasikShareTest extends TestCase
         $service = app(DoctorClaimsService::class);
 
         $first = $service->computeShareForPayment($this->doctor, $this->booking, 3000.0, true);
-        // Second installment: no dev fee, no service price — the price was
+        // Second installment: no service price — the price was
         // already deducted on the first payment.
         $second = $service->computeShareForPayment($this->doctor, $this->booking, 3000.0, false);
 
-        $this->assertEquals(0.0, $first);   // 2800 − 4000 floors at 0
+        $this->assertEquals(0.0, $first);   // 3000 − 4000 floors at 0
         $this->assertEquals(3000.0, $second);
     }
 

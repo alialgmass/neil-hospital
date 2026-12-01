@@ -24,7 +24,8 @@ use Modules\Doctor\Services\DoctorClaimsService;
  *
  * The target is the doctor's share of the whole paid amount, computed exactly
  * like PayBookingController does for payments (as a single first payment),
- * minus any old doctor debt already settled out of this booking's share.
+ * in full: debt settled out of it lives in the ledger on its own
+ * (SyncBookingDoctorDebtAction), so it is never netted off the dues.
  * When the posted dues differ, they are reversed and the target is reposted.
  */
 class SyncBookingDoctorDuesAction
@@ -33,6 +34,7 @@ class SyncBookingDoctorDuesAction
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly AutoPostDoctorDuesAction $autoPostDoctorDues,
         private readonly JournalService $journalService,
+        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     /**
@@ -140,8 +142,7 @@ class SyncBookingDoctorDuesAction
      */
     private function syncUncollectedDebt(Booking $booking): void
     {
-        Doctor::find($booking->doctor_id)
-            ?->syncDebtForBooking($booking->id, $this->doctorClaimsService->debtForZeroPayment($booking));
+        $this->syncBookingDoctorDebt->execute($booking);
     }
 
     private function targetDues(Booking $booking, ?Doctor $doctor): float
@@ -152,13 +153,6 @@ class SyncBookingDoctorDuesAction
             return 0.0;
         }
 
-        $share = $this->doctorClaimsService->computeShareForPayment($doctor, $booking, $paid, true);
-
-        $settledDebt = (float) DoctorDebtSettlement::where('booking_id', $booking->id)
-            ->where('doctor_id', $doctor->id)
-            ->where('type', DebtEntryType::Settled->value)
-            ->sum('amount');
-
-        return max(0.0, round($share - $settledDebt, 2));
+        return max(0.0, round($this->doctorClaimsService->computeShareForPayment($doctor, $booking, $paid, true), 2));
     }
 }

@@ -44,7 +44,7 @@ class Doctor extends Model
 
     /**
      * Add to this doctor's debt balance — the unpaid portion of a service
-     * (price minus dev-treasury fee) that the doctor is liable for when a
+     * (see DoctorClaimsService::debtForZeroPayment()) that the doctor is liable for when a
      * patient pays nothing (see the "patient_paid = 0" business rule).
      */
     public function incurDebt(float $amount): void
@@ -116,45 +116,79 @@ class Doctor extends Model
     }
 
     /**
-     * Bring the debt incurred against a booking to exactly $target — incur
-     * only the difference, or give back the excess — so the same booking can
-     * be written off from several places (creation, the pay screen, surgery
-     * supplies recorded afterwards) without stacking the debt twice.
+     * Bring the debt booked against a booking to exactly $target, so the same
+     * booking can be written off from several places (creation, the pay
+     * screen, surgery supplies recorded afterwards) without stacking the debt.
+     *
+     * The booking's previous debt is unwound first, then the new figure is
+     * booked: as much of it as $availableDues (dues already earned and not
+     * yet paid) can cover is absorbed straight away (an Offset row, deducted
+     * on the claims statement); only the rest stays as outstanding balance,
+     * to be settled out of future dues.
      */
-    public function syncDebtForBooking(string $bookingId, float $target): void
+    public function syncDebtForBooking(string $bookingId, float $target, float $availableDues = 0.0): void
     {
         $target = round(max(0.0, $target), 2);
 
-        $incurredRows = $this->debtSettlements()
-            ->where('booking_id', $bookingId)
-            ->where('type', DebtEntryType::Incurred->value);
-
-        $incurred = round((float) (clone $incurredRows)->sum('amount'), 2);
-        $difference = round($target - $incurred, 2);
-
-        if ($difference === 0.0) {
+        if ($target === $this->debtIncurredFor($bookingId)) {
             return;
         }
 
-        if ($difference > 0) {
-            $this->incurDebt($difference);
-        } else {
-            $giveBack = min(-$difference, max(0.0, (float) $this->doctor_debt_balance));
+        $this->unwindDebtForBooking($bookingId);
 
-            if ($giveBack > 0) {
-                $this->decrement('doctor_debt_balance', round($giveBack, 2));
-            }
+        if ($target <= 0) {
+            return;
         }
 
-        $incurredRows->delete();
+        $absorbed = round(min($target, max(0.0, $availableDues)), 2);
 
-        if ($target > 0) {
+        $this->debtSettlements()->create([
+            'booking_id' => $bookingId,
+            'amount' => $target,
+            'type' => DebtEntryType::Incurred,
+        ]);
+
+        if ($absorbed > 0) {
             $this->debtSettlements()->create([
                 'booking_id' => $bookingId,
-                'amount' => $target,
-                'type' => DebtEntryType::Incurred,
+                'amount' => $absorbed,
+                'type' => DebtEntryType::Offset,
             ]);
         }
+
+        $this->incurDebt($target - $absorbed);
+    }
+
+    /** Total debt currently booked against this booking. */
+    public function debtIncurredFor(string $bookingId): float
+    {
+        return round((float) $this->debtSettlements()
+            ->where('booking_id', $bookingId)
+            ->where('type', DebtEntryType::Incurred->value)
+            ->sum('amount'), 2);
+    }
+
+    /**
+     * Remove a booking's debt: its still-outstanding part leaves the balance
+     * (clamped — part of it may already have been settled out of other
+     * dues), and its Incurred / Offset rows are deleted, which hands any
+     * absorbed dues back to the claims statement.
+     */
+    private function unwindDebtForBooking(string $bookingId): float
+    {
+        $rows = $this->debtSettlements()->where('booking_id', $bookingId);
+
+        $incurred = (float) (clone $rows)->where('type', DebtEntryType::Incurred->value)->sum('amount');
+        $absorbed = (float) (clone $rows)->where('type', DebtEntryType::Offset->value)->sum('amount');
+        $released = round(min(max(0.0, $incurred - $absorbed), max(0.0, (float) $this->doctor_debt_balance)), 2);
+
+        if ($released > 0) {
+            $this->decrement('doctor_debt_balance', $released);
+        }
+
+        (clone $rows)->whereIn('type', [DebtEntryType::Incurred->value, DebtEntryType::Offset->value])->delete();
+
+        return $released;
     }
 
     /**
@@ -175,25 +209,7 @@ class Doctor extends Model
      */
     public function releaseDebtForBooking(string $bookingId): float
     {
-        $incurred = (float) $this->debtSettlements()
-            ->where('booking_id', $bookingId)
-            ->where('type', DebtEntryType::Incurred->value)
-            ->sum('amount');
-
-        $released = min($incurred, max(0.0, (float) $this->doctor_debt_balance));
-
-        if ($released <= 0) {
-            return 0.0;
-        }
-
-        $this->decrement('doctor_debt_balance', round($released, 2));
-
-        $this->debtSettlements()
-            ->where('booking_id', $bookingId)
-            ->where('type', DebtEntryType::Incurred->value)
-            ->delete();
-
-        return round($released, 2);
+        return $this->unwindDebtForBooking($bookingId);
     }
 
     public function debtSettlements(): HasMany

@@ -67,6 +67,16 @@ class DoctorClaimsService
             ->groupBy('booking_id')
             ->pluck('total', 'booking_id');
 
+        // A written-off booking's own debt, absorbed when it arose by dues the
+        // doctor had already earned (see Doctor::syncDebtForBooking()) —
+        // deducted against that booking itself.
+        $debtOffset = DB::table('doctor_debt_settlements')
+            ->where('doctor_id', $doctorId)
+            ->where('type', DebtEntryType::Offset->value)
+            ->select('booking_id', DB::raw('SUM(amount) as total'))
+            ->groupBy('booking_id')
+            ->pluck('total', 'booking_id');
+
         $rows = [];
         $totalDrShare = 0.0;
         $totalDebtDeducted = 0.0;
@@ -91,6 +101,7 @@ class DoctorClaimsService
             // (debt_deducted), never shown against an individual case — the
             // case row always carries its full share.
             $totalDebtDeducted += $writtenOff ? 0.0 : min($grossShare, (float) ($debtSettled[$booking->id] ?? 0));
+            $totalDebtDeducted += (float) ($debtOffset[$booking->id] ?? 0);
             $drShare = round($grossShare, 2);
             $totalDrShare += $drShare;
 
@@ -268,20 +279,18 @@ class DoctorClaimsService
      * What a zero-payment write-off puts on the doctor — only the cost the
      * booking actually assigns to them, never the whole uncollected price.
      *
-     * surgery   — supplies (items + بنود), the delegated/anesthesia doctors'
-     *             declared fees and the dev-treasury fee: exactly what the
-     *             share calculation deducts, so a written-off case mirrors a
-     *             paid one instead of charging the doctor for the whole price.
-     * laser/lasik — the service's own price for the booked side plus the
-     *             dev-treasury fee, the same pair their share deducts.
+     * surgery     — supplies (items + بنود) at their selling price and the
+     *               delegated/anesthesia doctors' declared fees: exactly what
+     *               the share calculation deducts.
+     * laser/lasik — the center's price for the booked side.
      *
-     * These are the hospital's own cut, so they are owed in full whatever
-     * price was agreed with the patient — a surgery booked at 0, or a laser
-     * session priced at exactly the center price, still leaves the supplies
-     * and the dev-treasury fee unrecovered. Whatever was already collected
-     * is netted off. Departments without a rule of their own (clinic/labs)
-     * and services with no configured center price keep the legacy
-     * "outstanding less dev fee" behaviour.
+     * These are owed in full whatever price was agreed with the patient (a
+     * surgery booked at 0 still consumed its supplies); whatever was already
+     * collected is netted off. The development-fund fee is never part of it:
+     * the fund is carved out of the center's revenue, not the doctor's share.
+     * Departments without a rule of their own (clinic/labs) and services with
+     * no configured center price keep the legacy rule: what is still
+     * outstanding, less the development-fund fee (never collected either).
      */
     public function debtForZeroPayment(Booking $booking): float
     {
@@ -297,24 +306,22 @@ class DoctorClaimsService
             return 0.0;
         }
 
-        $devFee = $this->resolveDevFee($booking->service_id);
         $collected = (float) $booking->paid_amount;
 
         if ($dept === Department::Surgery->value) {
-            $hospitalCut = $this->supplyTotalFor($booking->id) + $this->delegatedTotal($booking->id) + $devFee;
-
-            return max(0.0, round($hospitalCut - $collected, 2));
+            return max(0.0, round($this->supplyTotalFor($booking->id) + $this->delegatedTotal($booking->id) - $collected, 2));
         }
 
         if (in_array($dept, [Department::Laser->value, Department::Lasik->value], true)) {
             $centerPrice = $this->centerPriceFor($booking->service_id, $booking->eye_side);
 
             if ($centerPrice !== null) {
-                return max(0.0, round($centerPrice + $devFee - $collected, 2));
+                return max(0.0, round($centerPrice - $collected, 2));
             }
         }
 
         $outstanding = $this->outstandingFor($booking);
+        $devFee = (float) (Service::whereKey($booking->service_id)->value('dev_treasury_fee') ?? 0);
 
         return $outstanding > 0.0 ? max(0.0, round($outstanding - $devFee, 2)) : 0.0;
     }
@@ -360,11 +367,9 @@ class DoctorClaimsService
             return 0.0;
         }
 
-        // Development-treasury fee is deducted from the price BEFORE the
-        // doctor's share is computed (cash bookings only, first payment
-        // only — the fee itself is posted once per booking regardless of
-        // installments, see AutoPostDevelopmentFeeAction).
-        $netAmount = $this->netPaymentBase($booking, $paymentAmount, $isFirstPayment);
+        // The development-fund fee is carved out of the center's revenue,
+        // never out of the doctor's share (see AutoPostDevelopmentFeeAction).
+        $netAmount = $paymentAmount;
 
         $dept = $booking->dept->value;
         $deptFee = $doctor->dept_fees[$dept] ?? null;
@@ -408,30 +413,6 @@ class DoctorClaimsService
         };
     }
 
-    /**
-     * Resolve the booking's service dev_treasury_fee and subtract it once
-     * from the amount used as the doctor-share calculation base — cash
-     * bookings only, and only on the first payment (the fee is a single
-     * fixed deduction per booking, not per installment).
-     */
-    private function netPaymentBase(Booking $booking, float $amount, bool $isFirstPayment): float
-    {
-        if (! $isFirstPayment || $booking->pay_method !== PayMethod::Cash) {
-            return $amount;
-        }
-
-        return max(0, $amount - $this->resolveDevFee($booking->service_id));
-    }
-
-    private function resolveDevFee(?string $serviceId): float
-    {
-        if ($serviceId === null) {
-            return 0.0;
-        }
-
-        return (float) (Service::whereKey($serviceId)->value('dev_treasury_fee') ?? 0);
-    }
-
     private function computeFeeEntryShareForPayment(array $deptFee, float $paymentAmount, bool $isFirstPayment): float
     {
         $feeValue = (float) ($deptFee['fee_value'] ?? 0);
@@ -445,8 +426,8 @@ class DoctorClaimsService
 
     /**
      * Surgery/Lasik strategy: supply cost is deducted from the first payment only;
-     * subsequent installments go to the doctor in full. $paymentAmount has already
-     * had the dev-treasury fee netted out (first payment, cash only) by the caller.
+     * subsequent installments go to the doctor in full. $paymentAmount is the
+     * amount collected in this payment.
      */
     private function surgeryShareForPayment(Booking $booking, float $paymentAmount, bool $isFirstPayment): float
     {
@@ -463,7 +444,7 @@ class DoctorClaimsService
 
     /**
      * The hospital's cut of a Laser service — deducted from the (already
-     * dev-fee-netted) paid amount, the doctor keeps the remainder. Two
+     * paid amount, the doctor keeps the remainder. Two
      * configurations, checked in order:
      *
      * 1. Eye-priced service, booking has a recorded eye side: the cut is the
@@ -600,7 +581,7 @@ class DoctorClaimsService
         $insAmount = (float) $booking->ins_amount;
 
         // Laser/Lasik: the patient pays above the service's own price and the
-        // doctor keeps whatever is left after the service price + dev fee
+        // doctor keeps whatever is left after the service price
         // (see computeShareForPayment()). booking->price is that service
         // price, so the share must come from what was actually collected —
         // otherwise it always nets to 0.
@@ -608,13 +589,9 @@ class DoctorClaimsService
             $paid = max($paid, (float) ($booking->paid_amount ?? 0));
         }
 
-        // Development-treasury fee is deducted from the price BEFORE the
-        // doctor's share is computed (cash bookings only — see
-        // AutoPostDevelopmentFeeAction). Fixed/flat fee amounts are
-        // unaffected since they don't derive from $paid.
-        $netPaid = $booking->pay_method === 'cash'
-            ? max(0, $paid - $this->resolveDevFee($booking->service_id ?? null))
-            : $paid;
+        // The development-fund fee is carved out of the center's revenue,
+        // never out of the doctor's share (see AutoPostDevelopmentFeeAction).
+        $netPaid = $paid;
 
         // Per-department fee override takes priority — except Surgery/
         // Lasik/Laser, which each have their own dedicated fee strategy
@@ -682,7 +659,7 @@ class DoctorClaimsService
      * center_share derived from service definition (pct or fixed).
      *
      * Lasik/Laser are special-cased first, mirroring computeShareForPayment():
-     * the doctor gets whatever remains of the (already dev-fee-netted) paid
+     * the doctor gets whatever remains of the paid
      * amount after the hospital's cut — the service's one-eye/both-eyes price
      * for the booked side, or its legacy fixed center_val — not a
      * percentage/fixed fee of their own. Lasik follows the laser rule exactly;

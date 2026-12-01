@@ -106,9 +106,10 @@ class DoctorPaymentEndToEndTest extends TestCase
     {
         return [
             'clinic 50%' => ['clinic', ['price' => 200, 'both_eyes_price' => 200], self::CLINIC_HALF, 200.0, 100.0],
-            'labs 27% after dev fee' => ['labs', ['price' => 650, 'both_eyes_price' => 650, 'dev_treasury_fee' => 50], ['labs' => ['fee_type' => 'percentage', 'fee_value' => 27]], 650.0, 162.0],
-            'laser above center price' => ['laser', ['price' => 1150, 'one_eye_price' => 550, 'both_eyes_price' => 1150, 'dev_treasury_fee' => 50], [], 2500.0, 1300.0],
-            'lasik above center price' => ['lasik', ['price' => 2500, 'one_eye_price' => 1500, 'both_eyes_price' => 2500, 'dev_treasury_fee' => 50], [], 10000.0, 7450.0],
+            // The dev fee comes out of the center's revenue, never the doctor's share.
+            'labs 27% of the full price' => ['labs', ['price' => 650, 'both_eyes_price' => 650, 'dev_treasury_fee' => 50], ['labs' => ['fee_type' => 'percentage', 'fee_value' => 27]], 650.0, 175.5],
+            'laser above center price' => ['laser', ['price' => 1150, 'one_eye_price' => 550, 'both_eyes_price' => 1150, 'dev_treasury_fee' => 50], [], 2500.0, 1350.0],
+            'lasik above center price' => ['lasik', ['price' => 2500, 'one_eye_price' => 1500, 'both_eyes_price' => 2500, 'dev_treasury_fee' => 50], [], 10000.0, 7500.0],
         ];
     }
 

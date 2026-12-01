@@ -5,6 +5,7 @@ namespace Tests\Feature\Doctor;
 use App\Models\User;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
@@ -14,9 +15,10 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Business rule: رسوم خزنة التطوير تُخصم من سعر الخدمة قبل حساب أجر الطبيب.
- * Example from the spec: price 1000, dev fee 50 → doctor's share is computed
- * on 950, not 1000.
+ * Business rule (accounting review, Nov 2026): رسوم صندوق التطوير تُقتطع من
+ * إيراد المركز، ولا تُخصم من مستحق الطبيب. Price 1000, dev fee 50 → the
+ * doctor's share is computed on the full 1000; the department revenue is
+ * 950 and the 50 sits in 2080 (أمانات — صندوق التطوير).
  */
 class DevTreasuryDeductionBeforeDoctorFeeTest extends TestCase
 {
@@ -67,7 +69,7 @@ class DevTreasuryDeductionBeforeDoctorFeeTest extends TestCase
         ], $overrides));
     }
 
-    public function test_doctor_percentage_fee_is_computed_on_price_net_of_dev_fee(): void
+    public function test_doctor_percentage_fee_is_computed_on_the_full_price(): void
     {
         $service = Service::create([
             'name' => 'كشف عام', 'dept' => 'clinic', 'price' => 1000,
@@ -80,16 +82,22 @@ class DevTreasuryDeductionBeforeDoctorFeeTest extends TestCase
             'price' => 1000, 'paid_amount' => 1000, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        // 40% of (1000 - 50) = 380, not 40% of 1000 = 400.
+        // 40% of the full 1000 — the fund never comes out of the doctor's share.
         $entry = JournalEntry::where('reference', $booking->file_no)
             ->where('idempotency_key', "doctor_dues:{$booking->file_no}:1000")
             ->sole();
 
-        $this->assertEquals(380.0, (float) $entry->amount);
+        $this->assertEquals(400.0, (float) $entry->amount);
 
-        // The dev-treasury transfer itself still posts its own fixed 50.
+        // The fund's cash moves to its own till: Dr 1011 / Cr 1010 50.
         $devEntry = JournalEntry::where('idempotency_key', "development_fee:{$booking->file_no}")->sole();
         $this->assertEquals(50.0, (float) $devEntry->amount);
+
+        // ...and its share is carved out of the department revenue: Dr 4010 / Cr 2080 50.
+        $fundShare = JournalEntry::where('idempotency_key', "development_fee_revenue:{$booking->file_no}")->sole();
+        $this->assertSame(Account::where('code', '4010')->value('id'), $fundShare->debit_account_id);
+        $this->assertSame(Account::where('code', '2080')->value('id'), $fundShare->credit_account_id);
+        $this->assertEquals(50.0, (float) $fundShare->amount);
     }
 
     public function test_fixed_doctor_fee_is_unaffected_by_dev_fee(): void
@@ -114,7 +122,7 @@ class DevTreasuryDeductionBeforeDoctorFeeTest extends TestCase
         $this->assertEquals(300.0, (float) $entry->amount);
     }
 
-    public function test_dev_fee_is_deducted_only_once_across_installments(): void
+    public function test_installments_never_deduct_the_dev_fee_from_the_doctor(): void
     {
         $service = Service::create([
             'name' => 'كشف بالتقسيط', 'dept' => 'clinic', 'price' => 1000,
@@ -123,15 +131,15 @@ class DevTreasuryDeductionBeforeDoctorFeeTest extends TestCase
         ]);
         $booking = $this->createBooking($service);
 
-        // First installment: 400 paid, base netted = 400 - 50 = 350 → 40% = 140.
+        // First installment: 400 paid → 40% = 160.
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'price' => 1000, 'paid_amount' => 400, 'pay_method' => 'cash',
         ])->assertRedirect();
 
         $first = JournalEntry::where('idempotency_key', "doctor_dues:{$booking->file_no}:400")->sole();
-        $this->assertEquals(140.0, (float) $first->amount);
+        $this->assertEquals(160.0, (float) $first->amount);
 
-        // Second installment: 600 paid, no further dev-fee deduction → 40% of 600 = 240.
+        // Second installment: 600 paid → 40% of 600 = 240.
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'price' => 1000, 'paid_amount' => 600, 'pay_method' => 'cash',
         ])->assertRedirect();
@@ -139,7 +147,14 @@ class DevTreasuryDeductionBeforeDoctorFeeTest extends TestCase
         $second = JournalEntry::where('idempotency_key', "doctor_dues:{$booking->file_no}:1000")->sole();
         $this->assertEquals(240.0, (float) $second->amount);
 
-        // Dev-treasury fee itself still posted exactly once.
+        // The fund is still split out exactly once, and the second payment's
+        // revenue is posted in full (the fund's entries are not revenue).
         $this->assertSame(1, JournalEntry::where('idempotency_key', "development_fee:{$booking->file_no}")->count());
+        $this->assertSame(1, JournalEntry::where('idempotency_key', "development_fee_revenue:{$booking->file_no}")->count());
+
+        $revenueId = Account::where('code', '4010')->value('id');
+        $credited = (float) JournalEntry::where('credit_account_id', $revenueId)->sum('amount');
+        $debited = (float) JournalEntry::where('debit_account_id', $revenueId)->sum('amount');
+        $this->assertEquals(950.0, $credited - $debited);
     }
 }

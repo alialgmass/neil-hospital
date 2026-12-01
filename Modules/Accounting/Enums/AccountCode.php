@@ -56,6 +56,7 @@ enum AccountCode: string
     case PATIENT_ADVANCES = '2050';
     case ACCRUED_EXPENSES = '2060';
     case INCOME_TAX_PAYABLE = '2070';
+    case DEVELOPMENT_FUND_PAYABLE = '2080'; // أمانات — صندوق التطوير: 50 ج من كل خدمة نقدية، مقتطعة من إيراد المركز
     case LONG_TERM_LIABILITIES = '2100';
     case BANK_LOANS = '2110';
 

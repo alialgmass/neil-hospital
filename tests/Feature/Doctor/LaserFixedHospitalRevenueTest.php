@@ -22,8 +22,9 @@ use Tests\TestCase;
  *   is expected to pay above this floor, and the doctor keeps whatever they
  *   paid beyond it (0 if they paid exactly the floor, never negative).
  *
- * In both cases the doctor gets whatever remains after the 50 EGP
- * development fee and the hospital's cut — the inverse of every other
+ * In both cases the doctor gets whatever remains after the hospital's cut
+ * (the 50 EGP development fee comes out of that cut, never out of the
+ * doctor's share) — the inverse of every other
  * department's split.
  */
 class LaserFixedHospitalRevenueTest extends TestCase
@@ -78,7 +79,7 @@ class LaserFixedHospitalRevenueTest extends TestCase
         return $id;
     }
 
-    public function test_doctor_fee_is_remainder_after_fixed_hospital_revenue_and_dev_fee(): void
+    public function test_doctor_fee_is_remainder_after_fixed_hospital_revenue(): void
     {
         $doctor = Doctor::create(['name' => 'د. ليزر', 'fee_type' => 'percentage', 'fee_value' => 40]);
         $service = $this->insertLaserService(centerVal: 600);
@@ -87,9 +88,9 @@ class LaserFixedHospitalRevenueTest extends TestCase
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($doctor->id, now()->subDay()->toDateString(), now()->addDay()->toDateString());
 
-        // (1000 - 50 dev fee) - 600 fixed hospital revenue = 350.
+        // 1000 - 600 fixed hospital revenue = 400 (the dev fee is the center's).
         // NOT the doctor's own 40% (which would be 380).
-        $this->assertEquals(350.0, $result['total_claims']);
+        $this->assertEquals(400.0, $result['total_claims']);
     }
 
     public function test_patient_discount_reduces_doctor_fee_not_fixed_hospital_revenue(): void
@@ -103,9 +104,9 @@ class LaserFixedHospitalRevenueTest extends TestCase
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($doctor->id, now()->subDay()->toDateString(), now()->addDay()->toDateString());
 
-        // (800 - 50) - 600 = 150 -- the full discount came out of the
+        // 800 - 600 = 200 -- the full discount came out of the
         // doctor's share; the fixed 600 hospital revenue is untouched.
-        $this->assertEquals(150.0, $result['total_claims']);
+        $this->assertEquals(200.0, $result['total_claims']);
     }
 
     public function test_laser_service_without_fixed_revenue_configured_falls_back_to_doctor_fee_type(): void
@@ -159,8 +160,8 @@ class LaserFixedHospitalRevenueTest extends TestCase
             ->calculateClaims($doctor->id, now()->subDay()->toDateString(), now()->addDay()->toDateString());
 
         // Must still use center_val (600), not one_eye_price (1000).
-        // (1000 - 50 dev fee) - 600 = 350, not (1000 - 50) - 1000 = 0.
-        $this->assertEquals(350.0, $result['total_claims']);
+        // 1000 - 600 = 400, not 1000 - 1000 = 0.
+        $this->assertEquals(400.0, $result['total_claims']);
     }
 
     public function test_one_eye_booking_deducts_the_one_eye_price_from_the_doctor_share(): void
@@ -176,9 +177,9 @@ class LaserFixedHospitalRevenueTest extends TestCase
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($doctor->id, now()->subDay()->toDateString(), now()->addDay()->toDateString());
 
-        // (900 - 50 dev fee) - 600 one-eye price = 250 -- the markup above
+        // 900 - 600 one-eye price = 300 -- the markup above
         // the one-eye floor.
-        $this->assertEquals(250.0, $result['total_claims']);
+        $this->assertEquals(300.0, $result['total_claims']);
     }
 
     public function test_both_eyes_booking_deducts_the_both_eyes_price_from_the_doctor_share(): void
@@ -194,8 +195,8 @@ class LaserFixedHospitalRevenueTest extends TestCase
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($doctor->id, now()->subDay()->toDateString(), now()->addDay()->toDateString());
 
-        // (1400 - 50 dev fee) - 1000 both-eyes price = 350.
-        $this->assertEquals(350.0, $result['total_claims']);
+        // 1400 - 1000 both-eyes price = 400.
+        $this->assertEquals(400.0, $result['total_claims']);
     }
 
     public function test_eye_priced_booking_paid_exactly_the_floor_yields_zero_doctor_share(): void

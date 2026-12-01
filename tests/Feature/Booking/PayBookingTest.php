@@ -163,9 +163,12 @@ class PayBookingTest extends TestCase
         ]);
         $this->assertEquals(1000.0, (float) $doctor->fresh()->doctor_debt_balance);
 
-        // No cash/doctor-dues journal entries should be posted for a
-        // write-off — nothing was actually collected or newly payable.
-        $this->assertDatabaseMissing('journal_entries', ['reference' => $booking->file_no]);
+        // Nothing was collected, so no cash and no doctor dues are posted —
+        // only the debt itself: Dr the doctor's payable / Cr the revenue.
+        $entries = JournalEntry::where('reference', $booking->file_no)->get();
+        $this->assertCount(1, $entries);
+        $this->assertStringStartsWith("doctor_debt:{$booking->file_no}:", $entries->first()->idempotency_key);
+        $this->assertEquals(1000.0, (float) $entries->first()->amount);
 
         $this->assertDatabaseHas('doctor_debt_settlements', [
             'doctor_id' => $doctor->id,

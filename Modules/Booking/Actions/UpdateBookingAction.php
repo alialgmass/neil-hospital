@@ -14,6 +14,7 @@ use Modules\Booking\DTOs\BookingData;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingService;
+use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Doctor\Enums\DebtEntryType;
@@ -36,6 +37,7 @@ class UpdateBookingAction
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly DoctorClaimsService $doctorClaimsService,
+        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     public function execute(string $id, BookingData $data): Booking
@@ -98,7 +100,13 @@ class UpdateBookingAction
             ->where('type', DebtEntryType::Incurred->value)
             ->pluck('doctor_id')
             ->unique()
-            ->each(fn (string|int $doctorId) => Doctor::find($doctorId)?->releaseDebtForBooking($booking->id));
+            ->each(function (string|int $doctorId) use ($booking): void {
+                $doctor = Doctor::find($doctorId);
+
+                if ($doctor) {
+                    $this->syncBookingDoctorDebt->release($booking, $doctor);
+                }
+            });
     }
 
     /**

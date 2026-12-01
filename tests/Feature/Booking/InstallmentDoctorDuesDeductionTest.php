@@ -15,8 +15,9 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * The hospital's fixed cut (center revenue) and the development-fund fee are
- * deducted once per booking from the doctor's share. When a booking is
+ * The hospital's fixed cut (center revenue) is deducted once per booking from
+ * the doctor's share (the development-fund fee never is — it comes out of
+ * the center's revenue). When a booking is
  * collected in instalments, the deduction must apply to the cumulative paid
  * amount — not only to the first instalment, which used to leave the cut
  * unrecovered whenever the first instalment was smaller than it (or when the
@@ -93,17 +94,17 @@ class InstallmentDoctorDuesDeductionTest extends TestCase
         return round((float) $entries->sum('amount'), 2);
     }
 
-    public function test_single_full_payment_deducts_center_revenue_and_dev_fee(): void
+    public function test_single_full_payment_deducts_center_revenue(): void
     {
         $booking = $this->createBooking();
 
         $this->pay($booking, 2000);
 
-        // 2000 - 50 dev fund - 1525 center revenue = 425.
-        $this->assertSame(425.0, $this->postedDoctorDues($booking));
+        // 2000 - 1525 center revenue = 475.
+        $this->assertSame(475.0, $this->postedDoctorDues($booking));
     }
 
-    public function test_two_instalments_deduct_center_revenue_and_dev_fee_once_overall(): void
+    public function test_two_instalments_deduct_center_revenue_once_overall(): void
     {
         $booking = $this->createBooking();
 
@@ -111,7 +112,7 @@ class InstallmentDoctorDuesDeductionTest extends TestCase
         $this->assertSame(0.0, $this->postedDoctorDues($booking));
 
         $this->pay($booking->fresh(), 1000);
-        $this->assertSame(425.0, $this->postedDoctorDues($booking));
+        $this->assertSame(475.0, $this->postedDoctorDues($booking));
     }
 
     public function test_first_instalment_above_the_cut_then_remainder(): void
@@ -119,10 +120,10 @@ class InstallmentDoctorDuesDeductionTest extends TestCase
         $booking = $this->createBooking();
 
         $this->pay($booking, 1800);
-        $this->assertSame(225.0, $this->postedDoctorDues($booking));
+        $this->assertSame(275.0, $this->postedDoctorDues($booking));
 
         $this->pay($booking->fresh(), 200);
-        $this->assertSame(425.0, $this->postedDoctorDues($booking));
+        $this->assertSame(475.0, $this->postedDoctorDues($booking));
     }
 
     public function test_partial_payment_at_creation_then_remainder_on_pay_screen(): void
@@ -131,10 +132,10 @@ class InstallmentDoctorDuesDeductionTest extends TestCase
 
         $this->pay($booking, 1000);
 
-        $this->assertSame(425.0, $this->postedDoctorDues($booking));
+        $this->assertSame(475.0, $this->postedDoctorDues($booking));
     }
 
-    public function test_percentage_clinic_doctor_instalments_deduct_dev_fee_once(): void
+    public function test_percentage_clinic_doctor_instalments_sum_to_the_full_share(): void
     {
         $clinicService = Service::create([
             'name' => 'كشف', 'dept' => 'clinic', 'price' => 450,
@@ -149,7 +150,7 @@ class InstallmentDoctorDuesDeductionTest extends TestCase
         $this->pay($booking, 200);
         $this->pay($booking->fresh(), 250);
 
-        // 40% of (450 - 50) = 160.
-        $this->assertSame(160.0, $this->postedDoctorDues($booking));
+        // 40% of 450 = 180.
+        $this->assertSame(180.0, $this->postedDoctorDues($booking));
     }
 }
