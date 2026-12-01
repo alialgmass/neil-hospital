@@ -321,7 +321,7 @@ class DoctorClaimsService
         }
 
         $outstanding = $this->outstandingFor($booking);
-        $devFee = (float) (Service::whereKey($booking->service_id)->value('dev_treasury_fee') ?? 0);
+        $devFee = $this->resolveDevFee($booking->service_id);
 
         return $outstanding > 0.0 ? max(0.0, round($outstanding - $devFee, 2)) : 0.0;
     }
@@ -367,9 +367,11 @@ class DoctorClaimsService
             return 0.0;
         }
 
-        // The development-fund fee is carved out of the center's revenue,
-        // never out of the doctor's share (see AutoPostDevelopmentFeeAction).
-        $netAmount = $paymentAmount;
+        // The development-fund fee comes off the collected amount BEFORE the
+        // doctor's share is computed (cash bookings only, once per booking —
+        // see AutoPostDevelopmentFeeAction, which carves it out of revenue
+        // into 2080).
+        $netAmount = $this->netPaymentBase($booking, $paymentAmount, $isFirstPayment);
 
         $dept = $booking->dept->value;
         $deptFee = $doctor->dept_fees[$dept] ?? null;
@@ -411,6 +413,30 @@ class DoctorClaimsService
             FeeType::Percentage => round($netAmount * ((float) $doctor->fee_value / 100), 2),
             FeeType::Fixed => $isFirstPayment ? (float) $doctor->fee_value : 0.0,
         };
+    }
+
+    /**
+     * Subtract the booking's development-fund fee once from the amount the
+     * doctor's share is computed on — cash bookings only, and only on the
+     * first payment (callers pass the cumulative paid amount as a "first"
+     * payment, so the fee still comes off exactly once).
+     */
+    private function netPaymentBase(Booking $booking, float $amount, bool $isFirstPayment): float
+    {
+        if (! $isFirstPayment || $booking->pay_method !== PayMethod::Cash) {
+            return $amount;
+        }
+
+        return max(0, $amount - $this->resolveDevFee($booking->service_id));
+    }
+
+    private function resolveDevFee(?string $serviceId): float
+    {
+        if ($serviceId === null) {
+            return 0.0;
+        }
+
+        return (float) (Service::whereKey($serviceId)->value('dev_treasury_fee') ?? 0);
     }
 
     private function computeFeeEntryShareForPayment(array $deptFee, float $paymentAmount, bool $isFirstPayment): float
@@ -589,9 +615,12 @@ class DoctorClaimsService
             $paid = max($paid, (float) ($booking->paid_amount ?? 0));
         }
 
-        // The development-fund fee is carved out of the center's revenue,
-        // never out of the doctor's share (see AutoPostDevelopmentFeeAction).
-        $netPaid = $paid;
+        // The development-fund fee comes off the collected amount BEFORE the
+        // doctor's share is computed (cash bookings only). Fixed/flat fee
+        // amounts are unaffected since they don't derive from $paid.
+        $netPaid = $booking->pay_method === PayMethod::Cash->value
+            ? max(0, $paid - $this->resolveDevFee($booking->service_id ?? null))
+            : $paid;
 
         // Per-department fee override takes priority — except Surgery/
         // Lasik/Laser, which each have their own dedicated fee strategy

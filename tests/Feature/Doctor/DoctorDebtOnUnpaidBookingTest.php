@@ -79,8 +79,8 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($this->doctor->id, '2026-01-01', '2026-12-31');
 
-        // 40% of the full price 1000 — the dev fee is the center's.
-        $this->assertEquals(400.0, $result['rows'][0]['dr_share']);
+        // 40% of (price 1000 − dev fee 50) = 380.
+        $this->assertEquals(380.0, $result['rows'][0]['dr_share']);
         $this->assertEquals(0.0, $result['rows'][0]['debt_incurred']);
     }
 
@@ -110,9 +110,9 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
 
         $this->assertEquals(950.0, (float) $this->doctor->fresh()->doctor_debt_balance);
 
-        // Booking #2: fully paid cash → doctor share = 40% of 1000 = 400,
+        // Booking #2: fully paid cash → doctor share = 40% of (1000-50) = 380,
         // entirely settled against the 950 debt, so the balance drops to
-        // 950 - 400 = 550. The dues are still posted in full: the debt is
+        // 950 - 380 = 570. The dues are still posted in full: the debt is
         // already in the ledger on its own, so netting them would deduct it twice.
         $booking2 = Booking::create([
             'file_no' => 'MRN-'.uniqid(),
@@ -136,7 +136,7 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
             'price' => 1000, 'paid_amount' => 1000, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(400.0, (float) JournalEntry::where('idempotency_key', "doctor_dues:{$booking2->file_no}:1000")->sole()->amount);
-        $this->assertEquals(550.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(380.0, (float) JournalEntry::where('idempotency_key', "doctor_dues:{$booking2->file_no}:1000")->sole()->amount);
+        $this->assertEquals(570.0, (float) $this->doctor->fresh()->doctor_debt_balance);
     }
 }
