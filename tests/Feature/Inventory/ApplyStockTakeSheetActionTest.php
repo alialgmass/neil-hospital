@@ -70,7 +70,7 @@ class ApplyStockTakeSheetActionTest extends TestCase
         $this->assertSame(1, InventoryItem::count());
     }
 
-    public function test_items_and_lenses_missing_from_the_sheet_are_zeroed_and_deactivated(): void
+    public function test_items_missing_from_the_sheet_are_zeroed_and_deactivated_but_lenses_are_untouched(): void
     {
         $oldDrop = $this->stockLine($this->dropProduct(['name' => 'صنف قديم']), 4, 25);
         $lensProduct = $this->lensProduct();
@@ -83,17 +83,18 @@ class ApplyStockTakeSheetActionTest extends TestCase
         $this->assertNotNull($permit);
         $this->assertStringStartsWith('ADJ-', $permit->permit_no);
 
-        foreach ([$oldDrop, $lens] as $item) {
-            $this->assertEquals(0, (float) $item->fresh()->quantity);
-            $this->assertFalse($item->fresh()->is_active);
-        }
+        $this->assertEquals(0, (float) $oldDrop->fresh()->quantity);
+        $this->assertFalse($oldDrop->fresh()->is_active);
 
-        $this->assertFalse($lensProduct->fresh()->is_active);
-        $this->assertSame(2, StockMovement::where('type', StockMovementType::Shortage)->count());
+        $this->assertEquals(3, (float) $lens->fresh()->quantity);
+        $this->assertTrue($lens->fresh()->is_active);
+        $this->assertTrue($lensProduct->fresh()->is_active);
 
-        // Shortage at cost: 4×25 + 3×100 leaves inventory.
-        $this->assertEquals(-400, $this->balance($this->accountId('1051')));
-        $this->assertEquals(400, $this->balance($this->accountId('5010')));
+        $this->assertSame(1, StockMovement::where('type', StockMovementType::Shortage)->count());
+
+        // Shortage at cost: 4×25 leaves inventory.
+        $this->assertEquals(-100, $this->balance($this->accountId('1051')));
+        $this->assertEquals(100, $this->balance($this->accountId('5010')));
     }
 
     public function test_rows_on_the_same_product_and_expiry_are_summed_and_units_applied(): void

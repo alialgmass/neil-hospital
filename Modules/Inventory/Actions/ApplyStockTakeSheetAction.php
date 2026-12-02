@@ -2,6 +2,7 @@
 
 namespace Modules\Inventory\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Modules\Inventory\Enums\ItemCategory;
 use Modules\Inventory\Enums\ItemUnit;
@@ -15,7 +16,8 @@ use Modules\Inventory\Support\LensNameParser;
 /**
  * Makes the store match a physical stock-take sheet exactly: every sheet row
  * becomes an active stock line (product + expiry) at its counted quantity, and
- * every other stock line — lenses included — is zeroed and deactivated. The
+ * every other non-lens stock line is zeroed and deactivated (lenses are left
+ * untouched). The
  * quantity changes go through one stock-take adjustment (ADJ permit), so the
  * movements and journal entries follow the normal surplus/shortage rules.
  *
@@ -58,7 +60,7 @@ class ApplyStockTakeSheetAction
 
             $counts = [];
 
-            foreach (InventoryItem::query()->get(['id', 'quantity']) as $item) {
+            foreach ($this->nonLensItems()->get(['id', 'quantity']) as $item) {
                 $target = $physical[$item->id] ?? 0.0;
 
                 if (round((float) $item->quantity - $target, 2) !== 0.0) {
@@ -68,18 +70,29 @@ class ApplyStockTakeSheetAction
 
             $permit = $counts === [] ? null : $this->stockTakeAdjustment->execute($counts, $note);
 
-            InventoryItem::query()
+            $this->nonLensItems()
                 ->whereNotIn('id', array_keys($physical))
                 ->where('is_active', true)
                 ->update(['is_active' => false]);
 
             InventoryProduct::query()
                 ->where('is_active', true)
+                ->whereDoesntHave('category', fn ($query) => $query->where('has_powers', true))
                 ->whereDoesntHave('stockLines', fn ($query) => $query->where('is_active', true))
                 ->update(['is_active' => false]);
 
             return $permit;
         });
+    }
+
+    /**
+     * Stock lines the sheet governs: lenses (power-tracked categories) are
+     * counted separately and never zeroed by this sheet.
+     */
+    private function nonLensItems(): Builder
+    {
+        return InventoryItem::query()
+            ->whereDoesntHave('product.category', fn ($query) => $query->where('has_powers', true));
     }
 
     private function loadProducts(): void
