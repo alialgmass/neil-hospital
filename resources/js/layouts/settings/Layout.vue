@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import { useCurrentUrl } from '@/composables/useCurrentUrl';
 import { toUrl } from '@/lib/utils';
+import { index as editAi } from '@/routes/ai';
 import { edit as editAppearance } from '@/routes/appearance';
 import { edit as editProfile } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
@@ -11,11 +13,21 @@ interface SettingsNavItem {
     icon: string;
 }
 
-const navItems: SettingsNavItem[] = [
-    { title: 'بيانات الحساب',  href: editProfile(),    icon: '👤' },
-    { title: 'الأمان',         href: editSecurity(),   icon: '🔒' },
-    { title: 'المظهر',         href: editAppearance(), icon: '🎨' },
-];
+const page = usePage<{ canManageAiSettings?: boolean }>();
+
+const navItems = computed<SettingsNavItem[]>(() => {
+    const items: SettingsNavItem[] = [
+        { title: 'بيانات الحساب', href: editProfile(), icon: '👤' },
+        { title: 'الأمان', href: editSecurity(), icon: '🔒' },
+        { title: 'المظهر', href: editAppearance(), icon: '🎨' },
+    ];
+
+    if (page.props.canManageAiSettings) {
+        items.push({ title: 'المساعد الذكي', href: editAi(), icon: '🤖' });
+    }
+
+    return items;
+});
 
 const { isCurrentOrParentUrl } = useCurrentUrl();
 </script>
@@ -25,7 +37,9 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
         <!-- Page header -->
         <div class="settings-page-header">
             <h2 class="settings-page-title">⚙️ إعدادات الحساب</h2>
-            <p class="settings-page-sub">إدارة بياناتك الشخصية وإعدادات الأمان والمظهر</p>
+            <p class="settings-page-sub">
+                إدارة بياناتك الشخصية وإعدادات الأمان والمظهر
+            </p>
         </div>
 
         <!-- Tab navigation -->
@@ -35,7 +49,9 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
                 :key="toUrl(item.href)"
                 :href="toUrl(item.href)"
                 class="settings-nav-item"
-                :class="{ 'settings-nav-item-active': isCurrentOrParentUrl(item.href) }"
+                :class="{
+                    'settings-nav-item-active': isCurrentOrParentUrl(item.href),
+                }"
             >
                 <span>{{ (item as any).icon }}</span>
                 {{ item.title }}
@@ -52,26 +68,26 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
 <style scoped>
 .settings-page-header {
     padding: 20px 0 16px;
-    border-bottom: 2px solid var(--color-hospital-border, #DDE4EF);
+    border-bottom: 2px solid var(--color-hospital-border, #dde4ef);
     margin-bottom: 0;
 }
 .settings-page-title {
     font-size: 16px;
     font-weight: 800;
-    color: var(--color-hospital-text, #0D1F3C);
+    color: var(--color-hospital-text, #0d1f3c);
     margin-bottom: 3px;
 }
 .settings-page-sub {
     font-size: 12px;
-    color: var(--color-hospital-text-3, #8A96AE);
+    color: var(--color-hospital-text-3, #8a96ae);
 }
 
 /* ── Tab nav ── */
 .settings-nav {
     display: flex;
     gap: 2px;
-    background: var(--color-hospital-bg, #F3F6FA);
-    border-bottom: 1.5px solid var(--color-hospital-border, #DDE4EF);
+    background: var(--color-hospital-bg, #f3f6fa);
+    border-bottom: 1.5px solid var(--color-hospital-border, #dde4ef);
     padding: 0 2px;
     overflow-x: auto;
 }
@@ -82,20 +98,22 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
     padding: 11px 18px;
     font-size: 13px;
     font-weight: 600;
-    color: var(--color-hospital-text-2, #4A5878);
+    color: var(--color-hospital-text-2, #4a5878);
     border-bottom: 3px solid transparent;
     white-space: nowrap;
     text-decoration: none;
-    transition: color 0.15s, border-color 0.15s;
+    transition:
+        color 0.15s,
+        border-color 0.15s;
     cursor: pointer;
 }
 .settings-nav-item:hover {
-    color: var(--color-hospital-primary, #0A4FA6);
-    border-bottom-color: var(--color-hospital-primary, #0A4FA6)40;
+    color: var(--color-hospital-primary, #0a4fa6);
+    border-bottom-color: var(--color-hospital-primary, #0a4fa6) 40;
 }
 .settings-nav-item-active {
-    color: var(--color-hospital-primary, #0A4FA6);
-    border-bottom-color: var(--color-hospital-primary, #0A4FA6);
+    color: var(--color-hospital-primary, #0a4fa6);
+    border-bottom-color: var(--color-hospital-primary, #0a4fa6);
     background: transparent;
 }
 

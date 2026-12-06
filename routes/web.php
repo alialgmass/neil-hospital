@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AssistantController;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 use Laravel\Fortify\Features;
@@ -11,6 +12,10 @@ Route::inertia('/', 'Welcome', [
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class.'@index')->name('dashboard');
+
+    Route::post('assistant/chat', AssistantController::class)
+        ->middleware(['can:assistant.use', 'throttle:30,1'])
+        ->name('assistant.chat');
 });
 
 require __DIR__.'/settings.php';

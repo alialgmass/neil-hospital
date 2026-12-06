@@ -43,6 +43,7 @@
         "zod": "^4.1.8"
     },
     "dependencies": {
+        "@ai-sdk/vue": "^4.0.191",
         "@inertiajs/vite": "^3.0.0",
         "@inertiajs/vue3": "^3.0.0",
         "@vueuse/core": "^12.8.2",

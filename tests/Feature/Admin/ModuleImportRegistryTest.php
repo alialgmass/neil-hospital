@@ -203,11 +203,11 @@ class ModuleImportRegistryTest extends TestCase
         if ($rows !== []) {
             $headers = array_keys($rows[0]);
             foreach ($headers as $col => $header) {
-                $sheet->setCellValueByColumnAndRow($col + 1, 1, $header);
+                $sheet->setCellValue([$col + 1, 1], $header);
             }
             foreach ($rows as $rowIndex => $row) {
                 foreach ($row as $col => $value) {
-                    $sheet->setCellValueByColumnAndRow(array_search($col, $headers) + 1, $rowIndex + 2, $value);
+                    $sheet->setCellValue([array_search($col, $headers) + 1, $rowIndex + 2], $value);
                 }
             }
         }

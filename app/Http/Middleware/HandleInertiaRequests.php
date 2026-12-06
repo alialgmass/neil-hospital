@@ -53,6 +53,8 @@ class HandleInertiaRequests extends Middleware
             'permissions' => $user
                 ? $this->resolvePermissions($user)
                 : [],
+            'canUseAssistant' => (bool) $user?->can('assistant.use'),
+            'canManageAiSettings' => (bool) $user?->can('settings.manage'),
             // Hospital-wide settings surfaced to every Vue page.
             'settings' => [
                 'hospital_name' => Setting::getValue('hospital_name', config('app.name', 'مستشفى النور')),

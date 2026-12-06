@@ -65,7 +65,7 @@ class BookingStatusVisibilityTest extends TestCase
     {
         $this->makeBooking('waiting');
         $this->makeBooking('cancelled');
-        $this->makeBooking('completed');
+        $this->makeBooking('confirmed');
 
         Setting::setValue(BookingStatus::settingKey('cancelled'), 'false', 'booking_statuses');
 
@@ -75,7 +75,7 @@ class BookingStatusVisibilityTest extends TestCase
         $response->assertInertia(fn ($page) => $page
             ->where('bookings.data', fn ($rows) => ! collect($rows)->pluck('status')->contains('cancelled')
                 && collect($rows)->pluck('status')->contains('waiting')
-                && collect($rows)->pluck('status')->contains('completed'))
+                && collect($rows)->pluck('status')->contains('confirmed'))
         );
     }
 

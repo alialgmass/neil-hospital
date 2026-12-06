@@ -4,6 +4,7 @@ return [
 
     'labels' => [
         'dashboard' => 'View dashboard',
+        'assistant.use' => 'Use AI assistant',
         'booking.view' => 'View bookings',
         'booking.create' => 'Create booking',
         'booking.edit' => 'Edit booking',
@@ -84,6 +85,7 @@ return [
 
     'groups' => [
         'dashboard' => 'Dashboard',
+        'assistant' => 'AI assistant',
         'booking' => 'Bookings',
         'callcenter' => 'Call center',
         'clinic' => 'Clinic',

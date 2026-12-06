@@ -149,6 +149,9 @@ class SystemModuleDeptFilteringTest extends TestCase
 
         Setting::setValue(SystemModule::Lasik->settingKey(), 'false', 'modules');
 
+        // The default listing hides completed bookings, so make these visible.
+        Booking::query()->update(['status' => 'waiting']);
+
         $response = $this->actingAs($this->user)->get('/booking');
 
         $response->assertOk();

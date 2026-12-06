@@ -8,6 +8,7 @@ return [
     */
     'labels' => [
         'dashboard' => 'عرض لوحة التحكم',
+        'assistant.use' => 'استخدام المساعد الذكي',
         'booking.view' => 'عرض الحجوزات',
         'booking.create' => 'إضافة حجز',
         'booking.edit' => 'تعديل حجز',
@@ -89,6 +90,7 @@ return [
     /* Labels for permission groups (the prefix before the first dot). */
     'groups' => [
         'dashboard' => 'لوحة التحكم',
+        'assistant' => 'المساعد الذكي',
         'booking' => 'الحجوزات',
         'callcenter' => 'الكول سنتر',
         'clinic' => 'العيادة',

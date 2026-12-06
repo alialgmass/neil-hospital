@@ -86,6 +86,7 @@ class RolesPermissionsSeeder extends Seeder
         'hr.manage',
         'users.manage',
         'settings.manage',
+        'assistant.use',
         'hide_amounts',
         'transfer_medical_record',
     ];

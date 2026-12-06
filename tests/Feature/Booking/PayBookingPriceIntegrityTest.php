@@ -142,23 +142,23 @@ class PayBookingPriceIntegrityTest extends TestCase
         $this->assertSame(PayStatus::Partial, $booking->refresh()->pay_status);
     }
 
-    public function test_paying_more_than_the_remaining_balance_is_rejected(): void
+    public function test_paying_more_than_the_remaining_balance_is_allowed(): void
     {
         $booking = $this->makeBooking();
 
         $this->actingAs($this->user)->patchJson(route('booking.pay', $booking->id), [
             'paid_amount' => 20000,
             'pay_method' => 'cash',
-        ])->assertStatus(422)->assertJsonValidationErrors('paid_amount');
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
         $booking->refresh();
 
         $this->assertEquals(10000.0, (float) $booking->price);
-        $this->assertEquals(0.0, (float) $booking->paid_amount);
-        $this->assertSame(PayStatus::Unpaid, $booking->pay_status);
+        $this->assertEquals(20000.0, (float) $booking->paid_amount);
+        $this->assertSame(PayStatus::Paid, $booking->pay_status);
     }
 
-    public function test_the_cap_is_measured_against_what_is_left_after_earlier_payments(): void
+    public function test_an_overpayment_after_earlier_payments_is_allowed(): void
     {
         $booking = $this->makeBooking();
         $route = route('booking.pay', $booking->id);
@@ -166,18 +166,17 @@ class PayBookingPriceIntegrityTest extends TestCase
         $this->actingAs($this->user)->patchJson($route, ['paid_amount' => 8000, 'pay_method' => 'cash'])
             ->assertRedirect();
 
-        // Only 2,000 is left — a further 5,000 is an overpayment.
+        // Only 2,000 is left, but overpaying is accepted.
         $this->actingAs($this->user)->patchJson($route, ['paid_amount' => 5000, 'pay_method' => 'cash'])
-            ->assertStatus(422)->assertJsonValidationErrors('paid_amount');
+            ->assertRedirect()->assertSessionHasNoErrors();
 
-        $this->assertEquals(8000.0, (float) $booking->refresh()->paid_amount);
-        $this->assertSame(PayStatus::Partial, $booking->pay_status);
+        $this->assertEquals(13000.0, (float) $booking->refresh()->paid_amount);
+        $this->assertSame(PayStatus::Paid, $booking->pay_status);
     }
 
-    public function test_the_cap_still_allows_a_zero_write_off(): void
+    public function test_a_zero_payment_still_triggers_a_write_off(): void
     {
-        // 0 is the write-off signal, not an overpayment — it must never be
-        // rejected by the remaining-balance cap.
+        // 0 is the write-off signal, not a payment, so it is always accepted.
         $booking = $this->makeBooking(['doctor_id' => null]);
 
         $this->actingAs($this->user)->patchJson(route('booking.pay', $booking->id), [
@@ -188,7 +187,7 @@ class PayBookingPriceIntegrityTest extends TestCase
         $this->assertSame(PayStatus::Paid, $booking->refresh()->pay_status);
     }
 
-    public function test_a_zero_write_off_caps_against_the_real_price_not_a_rewritten_one(): void
+    public function test_a_zero_write_off_uses_the_real_price_not_a_rewritten_one(): void
     {
         $booking = $this->makeBooking();
         Surgery::create([

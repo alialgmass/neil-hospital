@@ -3,6 +3,7 @@
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
 use Illuminate\Support\Facades\Route;
+use Modules\Admin\Controllers\AiProviderController;
 
 Route::middleware(['auth'])->group(function () {
     Route::redirect('settings', '/settings/profile');
@@ -21,4 +22,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('user-password.update');
 
     Route::inertia('settings/appearance', 'settings/Appearance')->name('appearance.edit');
+
+    Route::middleware('can:settings.manage')
+        ->prefix('settings/ai')
+        ->name('ai.')
+        ->group(function () {
+            Route::get('/', [AiProviderController::class, 'index'])->name('index');
+            Route::post('/providers', [AiProviderController::class, 'store'])->name('store');
+            Route::put('/providers/{aiProvider}', [AiProviderController::class, 'update'])->name('update');
+            Route::delete('/providers/{aiProvider}', [AiProviderController::class, 'destroy'])->name('destroy');
+            Route::post('/providers/{aiProvider}/activate', [AiProviderController::class, 'activate'])->name('activate');
+        });
 });
