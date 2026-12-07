@@ -2,6 +2,8 @@
 
 namespace Modules\Doctor\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Modules\Accounting\Actions\AutoPostDoctorDuesAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
@@ -71,20 +73,14 @@ class SyncBookingDoctorDuesAction
             return;
         }
 
-        $duesEntries = JournalEntry::where('reference', $booking->file_no)
-            ->where('source', JournalSource::DOCTOR_SHIFT->value)
-            ->where('idempotency_key', 'like', "doctor_dues:{$booking->file_no}:%");
-
-        $liveEntries = (clone $duesEntries)
-            ->whereNull('reversed_at')
-            ->whereNull('reversal_of_id')
-            ->get();
+        $duesEntries = $this->duesEntries($booking);
+        $liveEntries = $this->liveDuesEntries($booking);
 
         $doctor = $booking->doctor_id ? Doctor::find($booking->doctor_id) : null;
         $target = $this->targetDues($booking, $doctor);
         $posted = round((float) $liveEntries->sum('amount'), 2);
 
-        if ($target === $posted) {
+        if ($target === $posted && ! $this->isPostedToAnotherDoctor($liveEntries, $doctor)) {
             return;
         }
 
@@ -143,6 +139,72 @@ class SyncBookingDoctorDuesAction
     private function syncUncollectedDebt(Booking $booking): void
     {
         $this->syncBookingDoctorDebt->execute($booking);
+    }
+
+    /**
+     * What execute() would align a cash booking's dues to, without writing:
+     * null when the booking's dues are not accrued through this action.
+     *
+     * @return array{posted: float, target: float, misposted: bool}|null
+     */
+    public function preview(Booking $booking): ?array
+    {
+        $isSettled = DoctorEntitlement::where('booking_id', $booking->id)
+            ->where('status', EntitlementStatus::Settled)
+            ->exists();
+
+        if ($isSettled
+            || $this->isUncollectedCase($booking)
+            || ! $booking->canAccrueDoctorDues()
+            || $booking->defersDoctorDuesUntilCompletion()) {
+            return null;
+        }
+
+        $doctor = $booking->doctor_id ? Doctor::find($booking->doctor_id) : null;
+
+        $liveEntries = $this->liveDuesEntries($booking);
+
+        return [
+            'posted' => round((float) $liveEntries->sum('amount'), 2),
+            'target' => $this->targetDues($booking, $doctor),
+            'misposted' => $this->isPostedToAnotherDoctor($liveEntries, $doctor),
+        ];
+    }
+
+    /**
+     * The booking's doctor was changed after its dues were accrued: they sit
+     * in the former doctor's payable account.
+     *
+     * @param  Collection<int, JournalEntry>  $liveEntries
+     */
+    private function isPostedToAnotherDoctor(Collection $liveEntries, ?Doctor $doctor): bool
+    {
+        if ($doctor === null || $liveEntries->isEmpty()) {
+            return false;
+        }
+
+        // Read, never resolved: resolving creates a missing account, and the
+        // preview must not write. A doctor with no account yet holds none of them.
+        $payableId = $doctor->payable_account_id;
+
+        return $liveEntries->contains(fn (JournalEntry $entry): bool => (string) $entry->credit_account_id !== (string) $payableId);
+    }
+
+    /** @return Builder<JournalEntry> */
+    private function duesEntries(Booking $booking): Builder
+    {
+        return JournalEntry::where('reference', $booking->file_no)
+            ->where('source', JournalSource::DOCTOR_SHIFT->value)
+            ->where('idempotency_key', 'like', "doctor_dues:{$booking->file_no}:%");
+    }
+
+    /** @return Collection<int, JournalEntry> */
+    private function liveDuesEntries(Booking $booking): Collection
+    {
+        return $this->duesEntries($booking)
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->get();
     }
 
     private function targetDues(Booking $booking, ?Doctor $doctor): float

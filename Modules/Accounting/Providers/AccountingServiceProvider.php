@@ -7,6 +7,7 @@ use Illuminate\Support\ServiceProvider;
 use Modules\Accounting\Console\Commands\FixInsuranceReceivablesCommand;
 use Modules\Accounting\Console\Commands\PostMonthlyDepreciationCommand;
 use Modules\Accounting\Console\Commands\PostOpeningBalancesCommand;
+use Modules\Accounting\Console\Commands\ResyncBookingAccountingCommand;
 use Modules\Accounting\Console\Commands\VerifyGuideConformanceCommand;
 use Modules\Accounting\Repositories\Contracts\JournalRepositoryInterface;
 use Modules\Accounting\Repositories\Contracts\TreasuryRepositoryInterface;
@@ -30,6 +31,7 @@ class AccountingServiceProvider extends ServiceProvider
                 FixInsuranceReceivablesCommand::class,
                 PostMonthlyDepreciationCommand::class,
                 PostOpeningBalancesCommand::class,
+                ResyncBookingAccountingCommand::class,
                 VerifyGuideConformanceCommand::class,
             ]);
         }

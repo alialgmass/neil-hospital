@@ -156,7 +156,7 @@ class Booking extends Model implements HasMedia
 
     public function getNetAmountAttribute(): float
     {
-        return max(0, (float) $this->price - (float) $this->discount);
+        return max(0, (float) $this->price - (float) $this->discount - (float) $this->ins_amount);
     }
 
     public function getRemainingAmountAttribute(): float

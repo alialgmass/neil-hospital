@@ -41,7 +41,11 @@ const payMethodLabels: Record<string, string> = {
     insurance: 'تأمين',
 };
 
-const net = Number(props.booking.price) - Number(props.booking.discount);
+// What the patient owes: the insurer's share is collected from the insurer.
+const net =
+    Number(props.booking.price) -
+    Number(props.booking.discount) -
+    Number(props.booking.ins_amount ?? 0);
 const remaining = net - Number(props.booking.paid_amount);
 
 const hospitalName = usePage().props.settings.hospital_name;

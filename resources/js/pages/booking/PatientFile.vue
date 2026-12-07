@@ -261,7 +261,10 @@ const claimStatusVariants: Record<string, string> = {
 };
 
 function netAmount(b: Booking): number {
-    return Math.max(0, Number(b.price) - Number(b.discount ?? 0));
+    return Math.max(
+        0,
+        Number(b.price) - Number(b.discount ?? 0) - Number(b.ins_amount ?? 0),
+    );
 }
 function remainingAmount(b: Booking): number {
     return Math.max(0, netAmount(b) - Number(b.paid_amount ?? 0));

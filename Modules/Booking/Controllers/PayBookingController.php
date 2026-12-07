@@ -13,6 +13,7 @@ use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
+use Modules\Booking\Services\ServicePricingService;
 use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
@@ -27,6 +28,7 @@ class PayBookingController extends Controller
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly PostDelegatedDoctorDuesForPaymentAction $postDelegatedDues,
         private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
+        private readonly ServicePricingService $servicePricing,
     ) {}
 
     public function __invoke(Request $request, string $id): RedirectResponse
@@ -45,7 +47,13 @@ class PayBookingController extends Controller
         // multi-instalment collection still accumulates against the real
         // figure instead of being capped at the first instalment.
         $bookingPrice = (float) $booking->price;
-        $servicePrice = (float) ($booking->service?->price ?? 0);
+        $servicePrice = $booking->service_id
+            ? (float) ($this->servicePricing->priceFor(
+                $booking->service_id,
+                $booking->eye_side?->value,
+                isInsurance: $booking->pay_method === PayMethod::Insurance,
+            ) ?? 0)
+            : 0.0;
         $agreedPrice = $bookingPrice > 0 ? $bookingPrice : $servicePrice;
         $isUnpriced = $agreedPrice <= 0;
         $paymentAmount = (float) $request->input('paid_amount', 0);

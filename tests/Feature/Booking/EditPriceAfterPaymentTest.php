@@ -193,7 +193,7 @@ class EditPriceAfterPaymentTest extends TestCase
         $this->assertEquals(450, (float) $booking->fresh()->price);
     }
 
-    public function test_unpaid_booking_still_uses_service_price(): void
+    public function test_unpaid_booking_keeps_the_price_typed_by_a_user_who_may_edit_prices(): void
     {
         $service = Service::create(['name' => 'كشف', 'dept' => 'clinic', 'price' => 500, 'one_eye_price' => 500]);
         $booking = $this->createBooking(['service_id' => $service->id]);
@@ -204,7 +204,7 @@ class EditPriceAfterPaymentTest extends TestCase
             ]))
             ->assertSessionHasNoErrors();
 
-        $this->assertEquals(500, (float) $booking->fresh()->price);
+        $this->assertEquals(100, (float) $booking->fresh()->price);
     }
 
     public function test_paid_booking_without_posted_revenue_is_not_back_posted(): void

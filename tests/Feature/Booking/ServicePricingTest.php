@@ -92,7 +92,7 @@ class ServicePricingTest extends TestCase
     public function test_store_booking_ignores_client_price_and_recomputes_from_service_and_eye(): void
     {
         $permission = Permission::firstOrCreate(['name' => 'booking.create', 'guard_name' => 'web']);
-        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+        $role = Role::firstOrCreate(['name' => 'booking-clerk', 'guard_name' => 'web']);
         $role->givePermissionTo($permission);
         $user = User::factory()->create();
         $user->assignRole($role);
@@ -167,7 +167,7 @@ class ServicePricingTest extends TestCase
     public function test_store_insurance_booking_uses_insurance_both_eyes_price(): void
     {
         $permission = Permission::firstOrCreate(['name' => 'booking.create', 'guard_name' => 'web']);
-        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+        $role = Role::firstOrCreate(['name' => 'booking-clerk', 'guard_name' => 'web']);
         $role->givePermissionTo($permission);
         $user = User::factory()->create();
         $user->assignRole($role);

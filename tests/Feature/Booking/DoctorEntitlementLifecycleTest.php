@@ -95,7 +95,7 @@ class DoctorEntitlementLifecycleTest extends TestCase
     {
         $booking = $this->createInsuranceBooking();
 
-        $this->editBooking($booking, ['service_id' => $this->otherService->id, 'service_name' => 'ليزر', 'price' => 1000]);
+        $this->editBooking($booking, ['service_id' => $this->otherService->id, 'service_name' => 'ليزر', 'price' => 1000, 'ins_amount' => 1000]);
 
         $this->assertDatabaseHas('doctor_entitlements', ['booking_id' => $booking->id, 'amount' => 200]);
     }

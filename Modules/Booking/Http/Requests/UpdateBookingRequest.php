@@ -4,14 +4,13 @@ namespace Modules\Booking\Http\Requests;
 
 use App\Enums\AnalysisType;
 use App\Enums\KinshipDegree;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Admin\Enums\SystemModule;
-use Modules\Booking\Enums\PayMethod;
-use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
-use Modules\Booking\Services\ServicePricingService;
+use Modules\Booking\Services\BookingPriceResolver;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Surgery\Services\SurgeryService;
 
@@ -23,33 +22,36 @@ class UpdateBookingRequest extends FormRequest
     }
 
     /**
-     * The booking price is always derived server-side from the selected
-     * service's one-eye / both-eyes prices — the client-submitted price is
-     * not trusted.
+     * The booking price is decided server-side by BookingPriceResolver: the
+     * price typed by a user allowed to edit prices, else the stored price
+     * when nothing that drives it changed, else the catalog / insurance
+     * price-list price.
      *
      * Labs bookings may select several services at once (service_ids); the
      * price is then the sum of each service's price, and service_id/
      * service_name are filled with the first/combined values purely for
      * backward-compat display on screens that still read the single columns.
      *
-     * Exception: once a booking has been paid (partial or full) the price
-     * typed in the edit form is honoured as-is, so staff can correct the
-     * agreed price after payment. UpdateBookingAction then re-syncs the
-     * revenue/treasury entries and the doctor's dues to the new amounts.
+     * UpdateBookingAction re-syncs the revenue/treasury entries, the doctor's
+     * dues and debt to the new amounts.
      */
     protected function prepareForValidation(): void
     {
-        $serviceIds = array_filter((array) $this->input('service_ids', []));
-        $keepsClientPrice = $this->isEditingPriceAfterPayment();
+        $resolver = app(BookingPriceResolver::class);
 
-        if ($this->input('dept') === 'labs' && count($serviceIds) > 0) {
-            $lines = app(ServicePricingService::class)->priceForMany($serviceIds, $this->input('eye_side'), $this->isInsurance());
+        // A self-paid booking never carries an insurer or an insurer's share.
+        if ($resolver->isSelfPay($this->input('pay_method'))) {
+            $this->merge(['ins_company_id' => null, 'ins_amount' => 0]);
+        }
+
+        $resolved = $resolver->resolve($this->all(), $this->canEditPrices(), $this->currentBooking());
+
+        if ($resolved['services'] !== []) {
+            $lines = $resolved['services'];
 
             $this->merge([
                 'services' => $lines,
-                'price' => $keepsClientPrice
-                    ? (float) $this->input('price')
-                    : array_sum(array_column($lines, 'price')),
+                'price' => $resolved['price'],
                 'service_id' => $lines[0]['service_id'] ?? null,
                 'service_name' => implode('، ', array_column($lines, 'service_name')),
             ]);
@@ -63,24 +65,25 @@ class UpdateBookingRequest extends FormRequest
 
         $this->mergeServiceName();
 
-        if ($keepsClientPrice) {
-            return;
-        }
+        $this->merge(['price' => $resolved['price'] ?? 0.0]);
+    }
 
-        $canEditPrices = $this->canEditPrices();
+    private function currentBooking(): ?Booking
+    {
+        $bookingId = $this->route('id');
 
-        $price = app(ServicePricingService::class)->priceFor(
-            $this->input('service_id'),
-            $this->input('eye_side'),
-            $canEditPrices && $this->input('price') !== null ? (float) $this->input('price') : null,
-            $this->isInsurance(),
-        );
+        return $bookingId ? Booking::find($bookingId) : null;
+    }
 
-        if ($price !== null) {
-            $this->merge(['price' => $price]);
-        } elseif (! $canEditPrices) {
-            // No configured price and no right to type one: the stored price stands.
-            $this->merge(['price' => Booking::find($this->route('id'))?->price ?? 0.0]);
+    /**
+     * The discount and the insurer's share together never exceed the price.
+     */
+    private function deductionsWithinPrice(string $attribute, mixed $value, Closure $fail): void
+    {
+        $deductions = (float) $this->input('discount') + (float) $this->input('ins_amount');
+
+        if (round($deductions, 2) > round((float) $value, 2)) {
+            $fail('مجموع الخصم ونصيب التأمين لا يجب أن يتجاوز السعر.');
         }
     }
 
@@ -109,22 +112,6 @@ class UpdateBookingRequest extends FormRequest
     private function canEditPrices(): bool
     {
         return $this->user()?->can('booking.edit_prices') ?? false;
-    }
-
-    /**
-     * Whether the booking being edited was already paid (partially or in
-     * full) and the form submitted an explicit price to keep.
-     */
-    private function isEditingPriceAfterPayment(): bool
-    {
-        if (! $this->canEditPrices() || ! is_numeric($this->input('price'))) {
-            return false;
-        }
-
-        $bookingId = $this->route('id');
-        $booking = $bookingId ? Booking::find($bookingId) : null;
-
-        return $booking !== null && $booking->pay_status !== PayStatus::Unpaid;
     }
 
     public function messages(): array
@@ -174,15 +161,6 @@ class UpdateBookingRequest extends FormRequest
         ];
     }
 
-    /**
-     * Whether the booking is paid by an insurance company, so the
-     * insurance eye prices apply instead of the cash ones.
-     */
-    private function isInsurance(): bool
-    {
-        return $this->input('pay_method') === PayMethod::Insurance->value;
-    }
-
     public function rules(): array
     {
         return [
@@ -203,7 +181,7 @@ class UpdateBookingRequest extends FormRequest
             'ins_company_id' => ['nullable', 'required_if:pay_method,insurance', 'exists:insurance_companies,id'],
             'visit_date' => ['required', 'date'],
             'visit_time' => ['nullable', 'date_format:H:i'],
-            'price' => ['nullable', 'numeric', 'min:0'],
+            'price' => ['nullable', 'numeric', 'min:0', $this->deductionsWithinPrice(...)],
             'discount' => ['nullable', 'numeric', 'min:0'],
             'ins_amount' => ['nullable', 'numeric', 'min:0'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
@@ -219,7 +197,7 @@ class UpdateBookingRequest extends FormRequest
                         return;
                     }
 
-                    $bookingId = $this->route('booking');
+                    $bookingId = $this->route('id');
                     $current = $bookingId ? Booking::find($bookingId)?->status : null;
 
                     if (! $current instanceof CompletedElectronicState) {
@@ -235,7 +213,7 @@ class UpdateBookingRequest extends FormRequest
                 function ($attribute, $value, $fail) {
                     if ($value) {
                         $service = app(SurgeryService::class);
-                        $bookingId = $this->route('booking');
+                        $bookingId = $this->route('id');
                         $excludeSurgeryId = null;
                         if ($bookingId) {
                             $excludeSurgeryId = $service->findByBooking($bookingId)?->id;

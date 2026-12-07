@@ -81,7 +81,7 @@ class BookingService
             'ins_amount' => $data->insAmount,
             'paid_amount' => $data->paidAmount,
             'pay_method' => $data->payMethod,
-            'pay_status' => $data->payStatus,
+            'pay_status' => $this->resolvePayStatus($data, $data->paidAmount, null),
             'status' => $data->status,
             'visit_note' => $data->visitNote,
             'eye_side' => $data->eyeSide,
@@ -118,27 +118,56 @@ class BookingService
     }
 
     /**
-     * The payment status follows the collected amount. Nothing collected
-     * never turns a booking paid by itself — even when its net due is 0 —
-     * an edit only keeps a booking that was already closed out at 0
-     * (written off from the pay screen) as paid.
+     * The payment status follows the collected amount, never the client's
+     * say-so. Nothing collected never turns a booking paid by itself: only a
+     * new booking whose net due is 0 may be created paid, and an edit only
+     * keeps a booking that was already closed out at 0 (written off from the
+     * pay screen) as paid.
      */
-    private function resolvePayStatusOnUpdate(BookingData $data, Booking $current): PayStatus
+    private function resolvePayStatus(BookingData $data, float $paidAmount, ?Booking $current): PayStatus
     {
-        if ($data->paidAmount <= 0) {
-            $wasWrittenOff = $current->pay_status === PayStatus::Paid && (float) $current->paid_amount <= 0;
+        $netDue = $this->netDue($data);
 
-            return $wasWrittenOff ? PayStatus::Paid : PayStatus::Unpaid;
+        if ($paidAmount <= 0) {
+            $isClosedOut = $current === null
+                ? $netDue <= 0 && $data->payStatus === PayStatus::Paid
+                : $current->pay_status === PayStatus::Paid && (float) $current->paid_amount <= 0;
+
+            return $isClosedOut ? PayStatus::Paid : PayStatus::Unpaid;
         }
 
-        $netDue = max(0.0, $data->price - $data->discount - $data->insAmount);
+        return $paidAmount >= $netDue ? PayStatus::Paid : PayStatus::Partial;
+    }
 
-        return $data->paidAmount >= $netDue ? PayStatus::Paid : PayStatus::Partial;
+    private function netDue(BookingData $data): float
+    {
+        return round(max(0.0, $data->price - $data->discount - $data->insAmount), 2);
+    }
+
+    /**
+     * A booking collected in full stays collected in full when its price is
+     * corrected: when the edit leaves the collected amount as it was, it
+     * follows the new net due (an extra collection or a refund), and the
+     * revenue / doctor's dues are re-synced to it.
+     */
+    private function resolvePaidAmountOnUpdate(BookingData $data, Booking $current): float
+    {
+        $storedPaid = round((float) $current->paid_amount, 2);
+        $wasCollectedInFull = $current->pay_status === PayStatus::Paid && $storedPaid > 0;
+        $paidAmountUntouched = round($data->paidAmount, 2) === $storedPaid;
+
+        if ($wasCollectedInFull && $paidAmountUntouched) {
+            return $this->netDue($data);
+        }
+
+        return $data->paidAmount;
     }
 
     public function update(string $id, BookingData $data): Booking
     {
-        $payStatus = $this->resolvePayStatusOnUpdate($data, $this->bookingRepository->findOrFail($id));
+        $current = $this->bookingRepository->findOrFail($id);
+        $paidAmount = $this->resolvePaidAmountOnUpdate($data, $current);
+        $payStatus = $this->resolvePayStatus($data, $paidAmount, $current);
 
         $booking = $this->bookingRepository->update($id, [
             'patient_name' => $data->patientName,
@@ -158,7 +187,7 @@ class BookingService
             'price' => $data->price,
             'discount' => $data->discount,
             'ins_amount' => $data->insAmount,
-            'paid_amount' => $data->paidAmount,
+            'paid_amount' => $paidAmount,
             'pay_method' => $data->payMethod,
             'pay_status' => $payStatus,
             'status' => $data->status,

@@ -91,8 +91,11 @@ class CreateBookingAction
             ));
         }
 
-        // Automatic Accounting Entry
-        if ($booking->pay_status === PayStatus::Paid) {
+        // Automatic Accounting Entry — for whatever was collected at the
+        // desk, in full or as a first instalment.
+        $isCollected = (float) $booking->paid_amount > 0;
+
+        if ($isCollected) {
             $this->autoPost->execute($booking);
             $this->autoPostDevelopmentFee->execute($booking);
         }
@@ -104,7 +107,7 @@ class CreateBookingAction
         // screen, so its doctor's share (e.g. a clinic doctor's 50%) must be
         // accrued here — otherwise the doctor is later paid from the till
         // with no matching accrual and his account turns debit.
-        if ($booking->pay_status === PayStatus::Paid) {
+        if ($isCollected || $booking->pay_status === PayStatus::Paid) {
             $this->syncBookingDoctorDues->execute($booking->fresh());
         }
 

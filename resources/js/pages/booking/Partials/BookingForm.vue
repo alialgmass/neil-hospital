@@ -190,7 +190,7 @@ function recalcLabsPrice() {
     const total = form.service_ids.reduce((sum, id) => {
         const service = props.services.find((s) => s.id === id);
 
-        return sum + (service ? eyeSidePrice(service) : 0);
+        return sum + (service ? servicePrice(service) : 0);
     }, 0);
 
     form.price = String(total);
@@ -201,22 +201,26 @@ function recalcLabsPrice() {
         .join('، ');
 }
 
-// The insurer's share of a labs booking: the company's price-list coverage,
-// falling back to its general coverage rate (same rule as recalcPrice()).
+// The insurer's share of a labs booking (same rule as recalcPrice()).
 function labsInsuranceShare(total: number): number {
     if (form.pay_method !== 'insurance' || !form.ins_company_id) {
         return 0;
     }
 
-    const coverage =
-        props.priceLists?.find(
-            (pl) => pl.ins_company_id === form.ins_company_id,
-        )?.ins_coverage ??
-        props.insuranceCompanies.find((c) => c.id === form.ins_company_id)
-            ?.coverage_pct ??
-        0;
+    return insuranceShare(total);
+}
 
-    return Math.round(((total * coverage) / 100) * 100) / 100;
+// The insurer's share of a price: the company's price-list coverage, falling
+// back to its general coverage rate.
+function insuranceShare(price: number): number {
+    const coverage = Number(
+        activePriceList.value?.ins_coverage ??
+            props.insuranceCompanies.find((c) => c.id === form.ins_company_id)
+                ?.coverage_pct ??
+            0,
+    );
+
+    return Math.round(((price * coverage) / 100) * 100) / 100;
 }
 
 watch(() => form.service_ids, recalcLabsPrice, { deep: true });
@@ -237,8 +241,14 @@ const filteredDoctors = computed(() =>
 
 const isInsurance = computed(() => form.pay_method === 'insurance');
 
+// Mirrors BookingPriceResolver::activePriceListFor(): the company's first
+// active list by name (the lists arrive ordered by name).
 const activePriceList = computed(() =>
-    props.priceLists?.find((pl) => pl.ins_company_id === form.ins_company_id),
+    isInsurance.value && form.ins_company_id
+        ? props.priceLists?.find(
+              (pl) => pl.ins_company_id === form.ins_company_id,
+          )
+        : undefined,
 );
 
 const netAmount = computed(() => {
@@ -302,53 +312,51 @@ function recalcPrice() {
 
     form.service_name = service.name;
 
-    if (isInsurance.value && activePriceList.value) {
-        const pl = activePriceList.value;
-        const item = pl?.items.find((i) => i.service_id === form.service_id);
-        const itemPrice = item?.price ?? eyeSidePrice(service);
-        form.price = String(itemPrice);
-        form.ins_amount = pl
-            ? String(
-                  Math.round(((itemPrice * pl.ins_coverage) / 100) * 100) / 100,
-              )
+    const price = servicePrice(service);
+    form.price = String(price);
+    form.ins_amount =
+        isInsurance.value && form.ins_company_id
+            ? String(insuranceShare(price))
             : '0';
-    } else if (isInsurance.value) {
-        form.price = String(eyeSidePrice(service));
-        // No dedicated price list for this company — fall back to its general coverage rate.
-        const company = props.insuranceCompanies.find(
-            (c) => c.id === form.ins_company_id,
-        );
-        form.ins_amount = company
-            ? String(
-                  Math.round(
-                      ((Number(form.price) * company.coverage_pct) / 100) * 100,
-                  ) / 100,
-              )
-            : '0';
-    } else {
-        form.price = String(eyeSidePrice(service));
-        form.ins_amount = '0';
-    }
 }
 
-// Preview price only — the server always recomputes from the service + eye side.
+// Mirrors BookingPriceResolver: the insurance price-list price when the
+// company's list carries the service (doubled for both eyes), otherwise the
+// service's cash / insurance eye price.
+function servicePrice(service: Service): number {
+    const listPrice = activePriceList.value?.items.find(
+        (i) => i.service_id === service.id,
+    )?.price;
+
+    if (listPrice != null) {
+        return Number(listPrice) * (form.eye_side === 'OU' ? 2 : 1);
+    }
+
+    return eyeSidePrice(service);
+}
+
 function eyeSidePrice(service: Service): number {
     return isInsurance.value
         ? insuranceEyeSidePrice(service)
         : cashEyeSidePrice(service);
 }
 
+// Mirrors ServicePricingService::resolveEyePrice(). Prices arrive as decimal
+// strings, so every one is converted before any arithmetic.
 function cashEyeSidePrice(service: Service): number {
-    const oneEye = service.one_eye_price ?? service.price;
+    const legacy = service.price != null ? Number(service.price) : null;
+    const oneEye =
+        service.one_eye_price != null ? Number(service.one_eye_price) : legacy;
 
     if (form.eye_side === 'OU') {
-        return (
-            service.both_eyes_price ??
-            (oneEye != null ? oneEye * 2 : service.price)
-        );
+        if (service.both_eyes_price != null) {
+            return Number(service.both_eyes_price);
+        }
+
+        return oneEye != null ? oneEye * 2 : 0;
     }
 
-    return oneEye ?? service.price;
+    return oneEye ?? 0;
 }
 
 // Mirrors ServicePricingService::resolveInsuranceEyePrice().
@@ -375,23 +383,6 @@ function insuranceEyeSidePrice(service: Service): number {
     return oneEye ?? cashEyeSidePrice(service);
 }
 
-function eyePrice() {
-    const service = props.services.find((s) => s.id === form.service_id);
-
-    if (!service) {
-        return;
-    }
-
-    if (isInsurance.value) {
-        recalcPrice();
-
-        return;
-    }
-
-    form.price = String(eyeSidePrice(service));
-    form.ins_amount = '0';
-}
-
 watch(() => form.service_id, recalcPrice);
 watch(
     () => form.eye_side,
@@ -402,7 +393,7 @@ watch(
             return;
         }
 
-        eyePrice();
+        recalcPrice();
     },
 );
 watch(
@@ -414,7 +405,7 @@ watch(
             recalcPrice();
         }
 
-        if (form.service_id && !isInsurance.value) {
+        if (!isInsurance.value) {
             form.ins_company_id = '';
             form.ins_amount = '0';
         }
@@ -549,7 +540,6 @@ function submit() {
                         pay_status: form.pay_status,
                     }"
                     :insurance-companies="insuranceCompanies"
-                    :price-lists="priceLists"
                     :is-insurance="isInsurance"
                     :net-amount="netAmount"
                     :is-editing-paid-booking="isEditingPaidBooking"

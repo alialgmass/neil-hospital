@@ -5,22 +5,12 @@ namespace Modules\Booking\Actions;
 use App\Enums\Department;
 use App\Services\ActivityLogService;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
-use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
-use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\DTOs\BookingData;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingService;
-use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
-use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
-use Modules\Doctor\Enums\DebtEntryType;
-use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Models\DoctorDebtSettlement;
-use Modules\Doctor\Services\DoctorClaimsService;
 use Modules\Insurance\Models\InsuranceClaim;
 use Modules\Insurance\States\DraftState;
 use Modules\Surgery\Actions\ScheduleSurgeryAction;
@@ -32,12 +22,9 @@ class UpdateBookingAction
         private readonly BookingService $bookingService,
         private readonly ScheduleSurgeryAction $scheduleSurgery,
         private readonly ActivityLogService $activityLog,
-        private readonly AutoPostBookingPaymentAction $autoPost,
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
-        private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
-        private readonly DoctorClaimsService $doctorClaimsService,
-        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
+        private readonly ResyncBookingAccountingAction $resyncBookingAccounting,
     ) {}
 
     public function execute(string $id, BookingData $data): Booking
@@ -45,8 +32,6 @@ class UpdateBookingAction
         $old = $this->bookingService->findOrFail($id);
 
         $booking = $this->bookingService->update($id, $data);
-
-        $this->releaseDoctorDebtNoLongerOwed($booking);
 
         $this->syncInsuranceClaim($booking, $old, $data);
 
@@ -62,11 +47,11 @@ class UpdateBookingAction
             ));
         }
 
-        if ($this->isPostPaymentAmountEdit($old, $booking)) {
-            $this->syncPaymentAccounting($booking);
-        } elseif ($old->pay_status !== PayStatus::Paid && $booking->pay_status === PayStatus::Paid) {
-            // Auto-post accounting entries when payment is first confirmed
-            $this->autoPost->execute($booking);
+        if ($this->changesAccountedAmounts($old, $booking)) {
+            $this->resyncBookingAccounting->execute(
+                $booking,
+                isFirstCollection: $old->pay_status === PayStatus::Unpaid && (float) $booking->paid_amount > 0,
+            );
         }
 
         $this->activityLog->log(
@@ -82,66 +67,22 @@ class UpdateBookingAction
     }
 
     /**
-     * A booking created as unpaid cash books its uncollected amount as doctor
-     * debt. If the edit turns it into an insurance/contract case, or the
-     * insurer's share now covers what was outstanding, that amount is the
-     * insurer's receivable (settled through the claim), not the doctor's
-     * liability — so the debt booked against this booking is released.
+     * The edit touched something the revenue, the doctor's dues or the
+     * doctor's debt are computed from.
      */
-    private function releaseDoctorDebtNoLongerOwed(Booking $booking): void
+    private function changesAccountedAmounts(Booking $old, Booking $booking): bool
     {
-        $stillOwed = $this->doctorClaimsService->debtForZeroPayment($booking) > 0;
-
-        if ($stillOwed) {
-            return;
+        foreach (['price', 'discount', 'ins_amount', 'paid_amount'] as $amount) {
+            if (round((float) $old->{$amount}, 2) !== round((float) $booking->{$amount}, 2)) {
+                return true;
+            }
         }
 
-        DoctorDebtSettlement::where('booking_id', $booking->id)
-            ->where('type', DebtEntryType::Incurred->value)
-            ->pluck('doctor_id')
-            ->unique()
-            ->each(function (string|int $doctorId) use ($booking): void {
-                $doctor = Doctor::find($doctorId);
-
-                if ($doctor) {
-                    $this->syncBookingDoctorDebt->release($booking, $doctor);
-                }
-            });
-    }
-
-    /**
-     * The booking had already been paid (partially or fully) and this edit
-     * changed its price or collected amount.
-     */
-    private function isPostPaymentAmountEdit(Booking $old, Booking $booking): bool
-    {
-        if ($old->pay_status === PayStatus::Unpaid) {
-            return false;
-        }
-
-        return round((float) $old->price, 2) !== round((float) $booking->price, 2)
-            || round((float) $old->paid_amount, 2) !== round((float) $booking->paid_amount, 2);
-    }
-
-    /**
-     * Re-align revenue/treasury and the doctor's dues with the edited amounts.
-     * Skipped for bookings whose payment was never posted (historical data).
-     */
-    private function syncPaymentAccounting(Booking $booking): void
-    {
-        $hasPostedRevenue = JournalEntry::whereIn('source', [
-            JournalSource::BOOKING->value,
-            JournalSource::AUTO_BOOKING->value,
-        ])->where('reference', $booking->file_no)->exists();
-
-        if (! $hasPostedRevenue) {
-            return;
-        }
-
-        DB::transaction(function () use ($booking) {
-            $this->autoPost->syncToPaidAmount($booking);
-            $this->syncBookingDoctorDues->execute($booking);
-        });
+        return $old->pay_status !== $booking->pay_status
+            || $old->pay_method !== $booking->pay_method
+            || $old->dept !== $booking->dept
+            || (string) $old->doctor_id !== (string) $booking->doctor_id
+            || (string) $old->service_id !== (string) $booking->service_id;
     }
 
     /**

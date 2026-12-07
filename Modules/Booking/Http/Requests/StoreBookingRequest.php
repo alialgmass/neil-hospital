@@ -4,12 +4,12 @@ namespace Modules\Booking\Http\Requests;
 
 use App\Enums\AnalysisType;
 use App\Enums\KinshipDegree;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Modules\Admin\Enums\SystemModule;
-use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Service;
-use Modules\Booking\Services\ServicePricingService;
+use Modules\Booking\Services\BookingPriceResolver;
 use Modules\Surgery\Services\SurgeryService;
 
 class StoreBookingRequest extends FormRequest
@@ -20,9 +20,9 @@ class StoreBookingRequest extends FormRequest
     }
 
     /**
-     * The booking price is always derived server-side from the selected
-     * service's one-eye / both-eyes prices — the client-submitted price is
-     * not trusted.
+     * The booking price is decided server-side by BookingPriceResolver: the
+     * catalog / insurance price-list price, or the price typed by a user
+     * allowed to edit prices.
      *
      * Labs bookings may select several services at once (service_ids); the
      * price is then the sum of each service's price, and service_id/
@@ -35,14 +35,21 @@ class StoreBookingRequest extends FormRequest
             $this->merge(['visit_time' => now()->format('H:i')]);
         }
 
-        $serviceIds = array_filter((array) $this->input('service_ids', []));
+        $resolver = app(BookingPriceResolver::class);
 
-        if ($this->input('dept') === 'labs' && count($serviceIds) > 0) {
-            $lines = app(ServicePricingService::class)->priceForMany($serviceIds, $this->input('eye_side'), $this->isInsurance());
+        // A self-paid booking never carries an insurer or an insurer's share.
+        if ($resolver->isSelfPay($this->input('pay_method'))) {
+            $this->merge(['ins_company_id' => null, 'ins_amount' => 0]);
+        }
+
+        $resolved = $resolver->resolve($this->all(), $this->canEditPrices());
+
+        if ($resolved['services'] !== []) {
+            $lines = $resolved['services'];
 
             $this->merge([
                 'services' => $lines,
-                'price' => array_sum(array_column($lines, 'price')),
+                'price' => $resolved['price'],
                 'service_id' => $lines[0]['service_id'] ?? null,
                 'service_name' => implode('، ', array_column($lines, 'service_name')),
             ]);
@@ -56,21 +63,8 @@ class StoreBookingRequest extends FormRequest
 
         $this->mergeServiceName();
 
-        $canEditPrices = $this->canEditPrices();
-
-        $price = app(ServicePricingService::class)->priceFor(
-            $this->input('service_id'),
-            $this->input('eye_side'),
-            $canEditPrices && $this->input('price') !== null ? (float) $this->input('price') : null,
-            $this->isInsurance(),
-        );
-
-        if ($price !== null) {
-            $this->merge(['price' => $price]);
-        } elseif (! $canEditPrices) {
-            // A typed price is price editing — without the permission it is never trusted.
-            $this->merge(['price' => 0.0]);
-        }
+        // Nothing to price from and no right to type a price: free of charge.
+        $this->merge(['price' => $resolved['price'] ?? 0.0]);
     }
 
     /**
@@ -102,12 +96,15 @@ class StoreBookingRequest extends FormRequest
     }
 
     /**
-     * Whether the booking is paid by an insurance company, so the
-     * insurance eye prices apply instead of the cash ones.
+     * The discount and the insurer's share together never exceed the price.
      */
-    private function isInsurance(): bool
+    private function deductionsWithinPrice(string $attribute, mixed $value, Closure $fail): void
     {
-        return $this->input('pay_method') === PayMethod::Insurance->value;
+        $deductions = (float) $this->input('discount') + (float) $this->input('ins_amount');
+
+        if (round($deductions, 2) > round((float) $value, 2)) {
+            $fail('مجموع الخصم ونصيب التأمين لا يجب أن يتجاوز السعر.');
+        }
     }
 
     public function rules(): array
@@ -130,7 +127,7 @@ class StoreBookingRequest extends FormRequest
             'ins_company_id' => ['nullable', 'required_if:pay_method,insurance', 'exists:insurance_companies,id'],
             'visit_date' => ['required', 'date'],
             'visit_time' => ['nullable', 'date_format:H:i'],
-            'price' => ['nullable', 'numeric', 'min:0'],
+            'price' => ['nullable', 'numeric', 'min:0', $this->deductionsWithinPrice(...)],
             'discount' => ['nullable', 'numeric', 'min:0'],
             'ins_amount' => ['nullable', 'numeric', 'min:0'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
