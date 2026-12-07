@@ -36,8 +36,8 @@ class ProcessBundleSupplyAction
      *
      * No supplies charge is ever posted against the doctor (Dr 22xx / Cr
      * 4070): on a cash case the supplies are already deducted from the
-     * doctor's share before it is accrued (DoctorClaimsService::
-     * surgeryShareForPayment()), so charging them again would bill the doctor
+     * doctor's share before it is accrued (see
+     * SurgerySuppliesStrategy), so charging them again would bill the doctor
      * twice; on an insurance case the supplies are the center's own cost.
      *
      * @param  array<array{inventory_item_id: string, qty: float}>  $selectedItems

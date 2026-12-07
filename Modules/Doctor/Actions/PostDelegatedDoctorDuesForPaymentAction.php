@@ -13,7 +13,7 @@ use Modules\Doctor\Models\Doctor;
  * the counterpart, for booking_doctor_delegations rows, of the primary
  * doctor's dues posting in PayBookingController. Each line is a flat fee
  * (not derived from the paid amount), so — mirroring FeeType::Fixed/
- * DoctorClaimsService::surgeryShareForPayment() — it is posted in full on
+ * SurgerySuppliesStrategy — it is posted in full on
  * the booking's first payment only.
  */
 class PostDelegatedDoctorDuesForPaymentAction

@@ -168,7 +168,7 @@ class DoctorDeptFeesTest extends TestCase
         // doctor's fixed fee for the service — now sourced exclusively from
         // the Doctors module (doctor_service pivot fee, falling back to the
         // service's default_dr_fee), never from the service's price/center
-        // split (see DoctorClaimsService::resolveDoctorFixedFee()).
+        // split (see DoctorShareLookup::doctorFixedFee()).
         $doctor = Doctor::create(['name' => 'د. جراح تأمين', 'fee_type' => 'percentage', 'fee_value' => 50]);
 
         $serviceId = Str::ulid()->toString();

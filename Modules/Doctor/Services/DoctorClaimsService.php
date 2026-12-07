@@ -8,21 +8,26 @@ use BackedEnum;
 use Illuminate\Support\Facades\DB;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
-use Modules\Booking\Models\Service;
 use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Enums\DelegationRole;
 use Modules\Doctor\Enums\DelegationStatus;
-use Modules\Doctor\Enums\FeeType;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Models\DoctorPayment;
+use Modules\Doctor\Strategies\DoctorShare\DoctorShareContext;
+use Modules\Doctor\Strategies\DoctorShare\DoctorShareStrategyResolver;
 use Modules\Insurance\States\PaidState;
 
 class DoctorClaimsService
 {
+    public function __construct(
+        private readonly DoctorShareStrategyResolver $shareStrategies,
+        private readonly DoctorShareLookup $shareLookup,
+    ) {}
+
     /**
      * Calculate doctor's total entitlement for a period.
-     * Implements all 5 fee strategies from the hospital specification.
+     * Each case's share comes from its DoctorShareStrategy.
      */
     public function calculateClaims(string $doctorId, ?string $from, ?string $to): array
     {
@@ -242,15 +247,13 @@ class DoctorClaimsService
      */
     public function supplyTotalFor(string $bookingId): float
     {
-        return (float) (DB::table('surgeries')
-            ->where('booking_id', $bookingId)
-            ->value('supply_total') ?? 0.0);
+        return $this->shareLookup->supplyTotal($bookingId);
     }
 
     /** The service's own price for the booked side, or its fixed center value. */
     public function centerPriceFor(?string $serviceId, EyeSide|string|null $eyeSide = null): ?float
     {
-        return $this->resolveLaserFixedRevenue($serviceId, $eyeSide);
+        return $this->shareLookup->centerPrice($serviceId, $eyeSide);
     }
 
     /**
@@ -300,7 +303,7 @@ class DoctorClaimsService
 
         $dept = $booking->dept->value;
 
-        // Pentacam never generates a doctor fee (see doComputeDrShare()), so
+        // Pentacam never generates a doctor fee (see NoShareStrategy), so
         // there is nothing for a zero payment to assign to the doctor.
         if ($dept === Department::Pentacam->value) {
             return 0.0;
@@ -321,14 +324,14 @@ class DoctorClaimsService
         }
 
         $outstanding = $this->outstandingFor($booking);
-        $devFee = $this->resolveDevFee($booking->service_id);
+        $devFee = $this->shareLookup->devFee($booking->service_id);
 
         return $outstanding > 0.0 ? max(0.0, round($outstanding - $devFee, 2)) : 0.0;
     }
 
     /**
      * Doctor's share of a single payment increment on a booking, using the same
-     * 5 fee strategies as calculateClaims(). Fixed/insurance fees (flat "per case"
+     * DoctorShareStrategy set as calculateClaims(). Fixed/insurance fees (flat "per case"
      * amounts) are attributed to the first payment only; percentage-based and
      * surgery/lasik supply-deduction fees are prorated across each payment.
      */
@@ -347,17 +350,12 @@ class DoctorClaimsService
         // Whatever was delegated to another doctor (see
         // SyncBookingDoctorDelegationsAction) is never paid to the primary
         // doctor too — deducted from the first payment only, mirroring the
-        // supply-cost deduction in surgeryShareForPayment().
+        // supply-cost deduction in SurgerySuppliesStrategy.
         return max(0.0, round($share - $this->delegatedTotal($booking->id), 2));
     }
 
     private function doComputeShareForPayment(Doctor $doctor, Booking $booking, float $paymentAmount, bool $isFirstPayment): float
     {
-        // Pentacam never generates a doctor fee, regardless of fee configuration.
-        if ($booking->dept === Department::Pentacam) {
-            return 0.0;
-        }
-
         // Insurance / contract bookings that carry a persisted entitlement accrue
         // the doctor's share up front through it, not per cash payment. Bookings
         // with no entitlement (e.g. created before this feature, or no fee
@@ -373,46 +371,13 @@ class DoctorClaimsService
         // into 2080).
         $netAmount = $this->netPaymentBase($booking, $paymentAmount, $isFirstPayment);
 
-        $dept = $booking->dept->value;
-        $deptFee = $doctor->dept_fees[$dept] ?? null;
+        return $this->shareFor(DoctorShareContext::for($doctor, $booking, $netAmount, $isFirstPayment));
+    }
 
-        // Surgery/Lasik/Laser each have their own dedicated fee strategy
-        // below (supply-cost deduction, insurance fixed fee, fixed hospital
-        // revenue) — a per-department fee override never applies to them.
-        // Pentacam is excluded earlier (always 0, see the guard above).
-        if ($deptFee && ! in_array($dept, ['surgery', 'lasik', 'laser'], true)) {
-            return $this->computeFeeEntryShareForPayment($deptFee, $netAmount, $isFirstPayment);
-        }
-
-        // Insurance surgery/lasik: the doctor's own fixed fee, never derived from
-        // the service's price/center split. Grouped before the cash branches so
-        // lasik cannot slip into the center-price split below and disagree with
-        // doComputeDrShare(), which puts insurance lasik on the same fixed fee.
-        if ($booking->pay_method === PayMethod::Insurance
-            && in_array($dept, [Department::Surgery->value, Department::Lasik->value], true)) {
-            return $isFirstPayment ? $this->insuranceSurgeryFixedFee($doctor, $booking) : 0.0;
-        }
-
-        if ($dept === Department::Surgery->value) {
-            return $this->surgeryShareForPayment($booking, $netAmount, $isFirstPayment);
-        }
-
-        // Laser/Lasik strategy (fixed hospital revenue): the doctor gets whatever is
-        // left after the hospital's fixed cut for this service, not a
-        // percentage/fixed fee of their own. Deducted on the first payment
-        // only, mirroring the surgery supply deduction above.
-        if (in_array($dept, [Department::Laser->value, Department::Lasik->value], true)) {
-            $fixedRevenue = $this->resolveLaserFixedRevenue($booking->service_id, $booking->eye_side);
-
-            if ($fixedRevenue !== null) {
-                return $isFirstPayment ? max(0, round($netAmount - $fixedRevenue, 2)) : max(0, $netAmount);
-            }
-        }
-
-        return match ($doctor->fee_type) {
-            FeeType::Percentage => round($netAmount * ((float) $doctor->fee_value / 100), 2),
-            FeeType::Fixed => $isFirstPayment ? (float) $doctor->fee_value : 0.0,
-        };
+    /** Gross share by whichever strategy fits the booking — both calculation paths end here. */
+    private function shareFor(DoctorShareContext $context): float
+    {
+        return $this->shareStrategies->resolve($context)->calculate($context);
     }
 
     /**
@@ -427,122 +392,7 @@ class DoctorClaimsService
             return $amount;
         }
 
-        return max(0, $amount - $this->resolveDevFee($booking->service_id));
-    }
-
-    private function resolveDevFee(?string $serviceId): float
-    {
-        if ($serviceId === null) {
-            return 0.0;
-        }
-
-        return (float) (Service::whereKey($serviceId)->value('dev_treasury_fee') ?? 0);
-    }
-
-    private function computeFeeEntryShareForPayment(array $deptFee, float $paymentAmount, bool $isFirstPayment): float
-    {
-        $feeValue = (float) ($deptFee['fee_value'] ?? 0);
-
-        return match ($deptFee['fee_type'] ?? '') {
-            'percentage' => round($paymentAmount * ($feeValue / 100), 2),
-            'fixed' => $isFirstPayment ? $feeValue : 0.0,
-            default => 0.0,
-        };
-    }
-
-    /**
-     * Surgery/Lasik strategy: supply cost is deducted from the first payment only;
-     * subsequent installments go to the doctor in full. $paymentAmount is the
-     * amount collected in this payment.
-     */
-    private function surgeryShareForPayment(Booking $booking, float $paymentAmount, bool $isFirstPayment): float
-    {
-        if (! $isFirstPayment) {
-            return max(0, $paymentAmount);
-        }
-
-        $supplyTotal = (float) DB::table('surgeries')
-            ->where('booking_id', $booking->id)
-            ->value('supply_total') ?? 0.0;
-
-        return max(0, $paymentAmount - $supplyTotal);
-    }
-
-    /**
-     * The hospital's cut of a Laser service — deducted from the (already
-     * paid amount, the doctor keeps the remainder. Two
-     * configurations, checked in order:
-     *
-     * 1. Eye-priced service, booking has a recorded eye side: the cut is the
-     *    service's price for that side (one_eye_price / both_eyes_price) —
-     *    the patient is expected to pay above this floor; the doctor's share
-     *    is whatever they paid beyond it (0 if they paid exactly the floor).
-     *    Gated on the booking actually carrying an eye side so this never
-     *    fires for bookings that predate eye tracking — a migration
-     *    backfilled one_eye_price = price on every existing service, so
-     *    without this gate every legacy fixed-center booking would wrongly
-     *    match here too and its doctor share would silently zero out.
-     * 2. Legacy fixed-center service (center_type = 'fixed'): the cut is the
-     *    flat center_val, regardless of eye side.
-     *
-     * Returns null when neither applies, so callers fall back to the
-     * doctor's own fee_type/fee_value.
-     */
-    private function resolveLaserFixedRevenue(?string $serviceId, EyeSide|string|null $eyeSide = null): ?float
-    {
-        if ($serviceId === null) {
-            return null;
-        }
-
-        $service = DB::table('services')->where('id', $serviceId)
-            ->first(['center_type', 'center_val', 'one_eye_price', 'both_eyes_price']);
-
-        if (! $service) {
-            return null;
-        }
-
-        if ($eyeSide !== null) {
-            $eyeSideValue = $eyeSide instanceof EyeSide ? $eyeSide->value : $eyeSide;
-            $eyePrice = $eyeSideValue === EyeSide::OU->value ? $service->both_eyes_price : $service->one_eye_price;
-
-            if ($eyePrice !== null) {
-                return (float) $eyePrice;
-            }
-        }
-
-        if ($service->center_type !== 'fixed') {
-            return null;
-        }
-
-        return (float) $service->center_val;
-    }
-
-    /**
-     * The doctor's fixed fee for an insurance surgery/lasik booking: their
-     * own per-service rate (doctor_service.fee), falling back to the
-     * service's default_dr_fee. Never derived from the service's
-     * price/center split — see resolveDoctorFixedFee() and
-     * SyncDoctorEntitlementAction::resolveFee(), the same rule applied
-     * to the newer entitlement-based accrual path.
-     */
-    private function insuranceSurgeryFixedFee(Doctor $doctor, Booking $booking): float
-    {
-        return $this->resolveDoctorFixedFee($doctor, $booking->service_id);
-    }
-
-    private function resolveDoctorFixedFee(Doctor $doctor, ?string $serviceId): float
-    {
-        if ($serviceId === null) {
-            return 0.0;
-        }
-
-        $pivotFee = $doctor->feeForService($serviceId);
-
-        if ($pivotFee !== null) {
-            return $pivotFee;
-        }
-
-        return (float) (Service::whereKey($serviceId)->value('default_dr_fee') ?? 0);
+        return max(0, $amount - $this->shareLookup->devFee($booking->service_id));
     }
 
     /**
@@ -572,7 +422,7 @@ class DoctorClaimsService
      */
     public function insuranceEntitlementAmount(Doctor $doctor, object $booking): float
     {
-        $fee = $this->resolveDoctorFixedFee($doctor, $booking->service_id);
+        $fee = $this->shareLookup->doctorFixedFee($doctor, $booking->service_id);
 
         return max(0.0, round($fee - $this->delegatedTotal($booking->id), 2));
     }
@@ -593,25 +443,17 @@ class DoctorClaimsService
 
     private function doComputeDrShare(Doctor $doctor, object $booking): float
     {
-        $dept = $booking->dept;
-
-        // Pentacam never generates a doctor fee, regardless of fee configuration.
-        if ($dept === Department::Pentacam->value) {
-            return 0.0;
-        }
-
         // booking->price is the authoritative base, not the service's list
         // price: a patient discount must come out of the doctor's own share,
         // never out of the hospital's fixed cut (see LaserFixedHospitalRevenueTest).
         $paid = (float) $booking->price;
-        $insAmount = (float) $booking->ins_amount;
 
         // Laser/Lasik: the patient pays above the service's own price and the
         // doctor keeps whatever is left after the service price
         // (see computeShareForPayment()). booking->price is that service
         // price, so the share must come from what was actually collected —
         // otherwise it always nets to 0.
-        if (in_array($dept, [Department::Laser->value, Department::Lasik->value], true)) {
+        if (in_array($booking->dept, [Department::Laser->value, Department::Lasik->value], true)) {
             $paid = max($paid, (float) ($booking->paid_amount ?? 0));
         }
 
@@ -619,96 +461,10 @@ class DoctorClaimsService
         // doctor's share is computed (cash bookings only). Fixed/flat fee
         // amounts are unaffected since they don't derive from $paid.
         $netPaid = $booking->pay_method === PayMethod::Cash->value
-            ? max(0, $paid - $this->resolveDevFee($booking->service_id ?? null))
+            ? max(0, $paid - $this->shareLookup->devFee($booking->service_id ?? null))
             : $paid;
 
-        // Per-department fee override takes priority — except Surgery/
-        // Lasik/Laser, which each have their own dedicated fee strategy
-        // below. Pentacam is excluded earlier (always 0, see the guard above).
-        $deptFee = $doctor->dept_fees[$dept] ?? null;
-
-        if ($deptFee && ! in_array($dept, ['surgery', 'lasik', 'laser'])) {
-            return $this->computeFromFeeEntry($deptFee, $netPaid);
-        }
-
-        return match (true) {
-            // Insurance surgery/lasik: dr_share = the doctor's fixed fee (Doctors
-            // module — see resolveDoctorFixedFee()). Lasik sits here too so this
-            // path agrees with computeShareForPayment(), which also keeps
-            // insurance lasik on the fee-based strategy rather than letting the
-            // center-price branch below swallow it.
-            $booking->pay_method === 'insurance' && in_array($dept, ['surgery', 'lasik'], true) => $this->computeInsuranceSurgeryShare($doctor, $booking),
-
-            // Surgery: dr_share = net paid − supply_total
-            $dept === Department::Surgery->value => $this->computeSurgeryShare($booking->id, $netPaid),
-
-            // Clinic, Labs, Lasik, Laser: dr_share = f(net paid) per doctor
-            // fee_type, except Lasik/Laser which take the eye-priced or
-            // fixed-center split when the service is configured that way — see
-            // computeServiceShare() and resolveLaserFixedRevenue().
-            default => $this->computeServiceShare($doctor, $netPaid, $insAmount, $dept, $booking->service_id ?? null, $booking->eye_side ?? null),
-        };
-    }
-
-    private function computeFromFeeEntry(array $deptFee, float $paid): float
-    {
-        $feeValue = (float) ($deptFee['fee_value'] ?? 0);
-
-        return match ($deptFee['fee_type'] ?? '') {
-            'percentage' => round($paid * ($feeValue / 100), 2),
-            'fixed' => $feeValue,
-            default => 0.0,
-        };
-    }
-
-    /**
-     * Surgery/Lasik strategy: doctor gets paid amount minus supplies cost.
-     */
-    private function computeSurgeryShare(string $bookingId, float $paid): float
-    {
-        $supplyTotal = (float) DB::table('surgeries')
-            ->where('booking_id', $bookingId)
-            ->value('supply_total') ?? 0.0;
-
-        return max(0, $paid - $supplyTotal);
-    }
-
-    /**
-     * Insurance surgery strategy: dr_share = the doctor's fixed fee — their
-     * own per-service rate (Doctors module), never derived from the
-     * service's price/center split. See resolveDoctorFixedFee().
-     */
-    private function computeInsuranceSurgeryShare(Doctor $doctor, object $booking): float
-    {
-        return $this->resolveDoctorFixedFee($doctor, $booking->service_id ?? null);
-    }
-
-    /**
-     * Clinic/Labs/Lasik/Laser strategy: dr_share = paid − center_share.
-     * center_share derived from service definition (pct or fixed).
-     *
-     * Lasik/Laser are special-cased first, mirroring computeShareForPayment():
-     * the doctor gets whatever remains of the paid
-     * amount after the hospital's cut — the service's one-eye/both-eyes price
-     * for the booked side, or its legacy fixed center_val — not a
-     * percentage/fixed fee of their own. Lasik follows the laser rule exactly;
-     * only a service with neither configured falls through to the doctor's own
-     * fee_type strategies.
-     */
-    private function computeServiceShare(Doctor $doctor, float $paid, float $insAmount, ?string $dept = null, ?string $serviceId = null, EyeSide|string|null $eyeSide = null): float
-    {
-        if (in_array($dept, [Department::Laser->value, Department::Lasik->value], true)) {
-            $fixedRevenue = $this->resolveLaserFixedRevenue($serviceId, $eyeSide);
-
-            if ($fixedRevenue !== null) {
-                return max(0, round($paid - $fixedRevenue, 2));
-            }
-        }
-
-        return match ($doctor->fee_type) {
-            FeeType::Percentage => round($paid * ($doctor->fee_value / 100), 2),
-            FeeType::Fixed => (float) $doctor->fee_value,
-        };
+        return $this->shareFor(DoctorShareContext::for($doctor, $booking, $netPaid));
     }
 
     /**
