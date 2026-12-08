@@ -14,7 +14,6 @@ use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
 use Modules\Booking\States\BookingStatus;
 use Modules\Booking\States\CancelledState;
 use Modules\Booking\States\CompletedState;
-use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Surgery\Services\SurgeryService;
@@ -31,7 +30,6 @@ class UpdateBookingStatusAction
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
-        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     public function execute(string $id, string|BookingStatus $newStatus, ?string $cancelReason = null): Booking
@@ -82,9 +80,6 @@ class UpdateBookingStatusAction
             $this->reversal->execute($booking);
             $this->syncDoctorEntitlement->voidFor($booking);
             $this->autoPostInsuranceClaim->reverseForBooking($booking->id, 'إلغاء الحجز');
-
-            // A cancelled case is no loss to the doctor: the debt it put on them goes.
-            $this->syncBookingDoctorDebt->releaseAll($booking);
         }
 
         $this->activityLog->log(

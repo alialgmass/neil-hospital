@@ -5,20 +5,19 @@ namespace Tests\Feature\Doctor;
 use App\Models\User;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
-use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Models\JournalEntry;
+use Illuminate\Validation\ValidationException;
 use Modules\Booking\Actions\CancelBookingAction;
 use Modules\Booking\Models\Booking;
 use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Models\DoctorDebtSettlement;
+use Modules\Doctor\Services\DoctorClaimsService;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * An unpaid cash booking books its cost as debt on its doctor. A booking that
- * is cancelled or deleted is no loss to the doctor, so that debt goes too.
+ * A cash booking the patient paid nothing for is debt on its doctor. The debt
+ * is computed from the booking, so a booking that is cancelled or deleted
+ * takes its debt with it — nothing is left behind to release.
  */
 class DebtReleasedWhenBookingCancelledTest extends TestCase
 {
@@ -36,7 +35,7 @@ class DebtReleasedWhenBookingCancelledTest extends TestCase
 
         $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
-        foreach (['booking.create', 'booking.edit', 'booking.delete'] as $name) {
+        foreach (['booking.create', 'booking.edit', 'booking.delete', 'booking.pay'] as $name) {
             $role->givePermissionTo(Permission::firstOrCreate(['name' => $name, 'guard_name' => 'web']));
         }
 
@@ -46,7 +45,7 @@ class DebtReleasedWhenBookingCancelledTest extends TestCase
         $this->doctor = Doctor::create(['name' => 'د. أحمد', 'fee_type' => 'percentage', 'fee_value' => 50]);
     }
 
-    private function unpaidBookingWithDebt(): Booking
+    private function writtenOffBooking(): Booking
     {
         $this->actingAs($this->user)->post('/booking', [
             'patient_name' => 'محمد علي', 'dept' => 'clinic', 'eye_side' => 'OD', 'visit_date' => '2026-12-08',
@@ -55,85 +54,69 @@ class DebtReleasedWhenBookingCancelledTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $booking = Booking::latest('created_at')->firstOrFail();
-        $this->assertGreaterThan(0, (float) $this->doctor->fresh()->doctor_debt_balance);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0, 'pay_method' => 'cash',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertGreaterThan(0, $this->doctorDebt());
 
         return $booking;
     }
 
-    private function liveDebtEntries(): float
+    private function doctorDebt(): float
     {
-        return round((float) JournalEntry::where('source', JournalSource::DOCTOR_SHIFT->value)
-            ->where('idempotency_key', 'like', 'doctor_debt:%')
-            ->whereNull('reversed_at')
-            ->whereNull('reversal_of_id')
-            ->sum('amount'), 2);
+        return (float) app(DoctorClaimsService::class)
+            ->calculateClaims($this->doctor->id, null, null)['doctor']['debt_balance'];
     }
 
-    private function assertDoctorOwesNothing(): void
+    public function test_cancelling_from_the_status_menu_clears_the_debt(): void
     {
-        $this->assertEquals(0, (float) $this->doctor->fresh()->doctor_debt_balance);
-        $this->assertSame(0, DoctorDebtSettlement::where('type', 'incurred')->count());
-        $this->assertEquals(0, $this->liveDebtEntries());
-    }
-
-    public function test_cancelling_from_the_status_menu_releases_the_debt(): void
-    {
-        $booking = $this->unpaidBookingWithDebt();
+        $booking = $this->writtenOffBooking();
 
         $this->actingAs($this->user)
             ->patch("/booking/{$booking->id}/status", ['status' => 'cancelled', 'cancel_reason' => 'لم يحضر'])
             ->assertSessionHasNoErrors();
 
         $this->assertSame('cancelled', (string) $booking->fresh()->status);
-        $this->assertDoctorOwesNothing();
+        $this->assertEquals(0, $this->doctorDebt());
     }
 
-    public function test_the_cancel_action_releases_the_debt(): void
+    public function test_the_cancel_action_still_refuses_a_written_off_booking(): void
     {
-        $booking = $this->unpaidBookingWithDebt();
+        $booking = $this->writtenOffBooking();
+
+        $this->expectException(ValidationException::class);
 
         app(CancelBookingAction::class)->execute($booking->id, 'لم يحضر');
-
-        $this->assertDoctorOwesNothing();
     }
 
-    public function test_deleting_the_booking_releases_the_debt(): void
+    public function test_moving_the_booking_to_another_doctor_moves_the_debt(): void
     {
-        $booking = $this->unpaidBookingWithDebt();
+        $booking = $this->writtenOffBooking();
+        $other = Doctor::create(['name' => 'د. سامي', 'fee_type' => 'percentage', 'fee_value' => 50]);
+
+        $booking->update(['doctor_id' => $other->id]);
+
+        $this->assertEquals(0, $this->doctorDebt());
+        $this->assertGreaterThan(0, (float) app(DoctorClaimsService::class)
+            ->calculateClaims($other->id, null, null)['doctor']['debt_balance']);
+    }
+
+    public function test_deleting_the_booking_clears_the_debt(): void
+    {
+        $booking = $this->writtenOffBooking();
 
         $this->actingAs($this->user)->delete("/booking/{$booking->id}")->assertSessionHasNoErrors();
 
-        $this->assertDoctorOwesNothing();
+        $this->assertEquals(0, $this->doctorDebt());
     }
 
-    public function test_the_repair_releases_debt_left_on_cancelled_bookings(): void
+    public function test_nothing_is_stored_for_the_debt(): void
     {
-        $booking = $this->unpaidBookingWithDebt();
-        DB::table('bookings')->where('id', $booking->id)->update(['status' => 'cancelled']);
+        $this->writtenOffBooking();
 
-        $this->artisan('bookings:resync-accounting', ['--dry-run' => true])
-            ->expectsOutputToContain($booking->file_no)
-            ->assertSuccessful();
-        $this->assertGreaterThan(0, (float) $this->doctor->fresh()->doctor_debt_balance);
-
-        $this->artisan('bookings:resync-accounting')->assertSuccessful();
-
-        $this->assertDoctorOwesNothing();
-    }
-
-    public function test_the_repair_releases_debt_left_by_deleted_bookings(): void
-    {
-        $booking = $this->unpaidBookingWithDebt();
-        DB::table('bookings')->where('id', $booking->id)->delete();
-
-        $this->artisan('bookings:resync-accounting', ['--dry-run' => true])
-            ->expectsOutputToContain($this->doctor->name)
-            ->assertSuccessful();
-        $this->assertGreaterThan(0, (float) $this->doctor->fresh()->doctor_debt_balance);
-
-        $this->artisan('bookings:resync-accounting')->assertSuccessful();
-        $this->artisan('bookings:resync-accounting')->assertSuccessful();
-
-        $this->assertDoctorOwesNothing();
+        $this->assertDatabaseCount('doctor_debt_settlements', 0);
+        $this->assertEquals(0, (float) $this->doctor->fresh()->doctor_debt_balance);
     }
 }

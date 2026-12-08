@@ -9,7 +9,8 @@ use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
-use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
+use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
+use Modules\Doctor\Actions\RecordDoctorPaymentAction;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\Doctor;
@@ -28,11 +29,10 @@ use Tests\TestCase;
  *   clinic / labs    → legacy: outstanding less the dev-treasury fee
  *
  * The development-fund fee is never put on the doctor (it comes out of the
- * center's revenue), and the debt is posted to the ledger: Dr the doctor's
- * payable / Cr 4070 for supplies, the booking's revenue for the center share.
- *
- * Both entry points (booking creation and the pay screen) must produce the
- * same figure for the same booking.
+ * center's revenue). The debt is never stored: it is computed from the
+ * period's cases, and booked only when the period is paid out — Dr the
+ * doctor's payable / Cr 4070 for supplies, the booking's revenue for the
+ * center share.
  */
 class DoctorZeroPaymentDebtTest extends TestCase
 {
@@ -165,10 +165,8 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(1900.0, (float) $this->doctor->fresh()->doctor_debt_balance);
-        $this->assertDatabaseHas('doctor_debt_settlements', [
-            'booking_id' => $booking->id, 'amount' => 1900, 'type' => 'incurred',
-        ]);
+        $this->assertEquals(1900.0, $this->periodDebt());
+        $this->assertDatabaseCount('doctor_debt_settlements', 0);
     }
 
     public function test_surgery_debt_ignores_void_delegation_lines(): void
@@ -187,7 +185,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(700.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(700.0, $this->periodDebt());
     }
 
     public function test_lasik_zero_payment_debt_is_the_service_price_only(): void
@@ -199,7 +197,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(4000.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(4000.0, $this->periodDebt());
     }
 
     public function test_lasik_debt_uses_both_eyes_price_for_an_ou_booking(): void
@@ -212,10 +210,11 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(7000.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(7000.0, $this->periodDebt());
     }
 
-    public function test_lasik_debt_nets_off_what_was_already_collected(): void
+    /** Only a case the patient paid nothing for is debt — a partly collected one is not. */
+    public function test_a_partly_collected_case_closed_out_carries_no_debt(): void
     {
         $booking = $this->createBooking('lasik', $this->lasikService, 5000);
         // Partly collected already: 1000 of the hospital's 4000 cut arrived.
@@ -225,8 +224,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        // The cost the case assigns is 4000, less the 1000 already collected.
-        $this->assertEquals(3000.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(0.0, $this->periodDebt());
     }
 
     public function test_clinic_keeps_the_legacy_outstanding_less_dev_fee_rule(): void
@@ -238,7 +236,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(950.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(950.0, $this->periodDebt());
     }
 
     public function test_a_fully_paid_booking_never_incurred_debt(): void
@@ -250,31 +248,23 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 10000, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(0.0, (float) $this->doctor->fresh()->doctor_debt_balance);
-        $this->assertDatabaseMissing('doctor_debt_settlements', [
-            'booking_id' => $booking->id, 'type' => 'incurred',
-        ]);
+        $this->assertEquals(0.0, $this->periodDebt());
     }
 
-    public function test_creation_and_the_pay_screen_produce_the_same_debt(): void
+    public function test_a_booking_created_unpaid_carries_no_debt_until_written_off(): void
     {
-        $service = app(DoctorClaimsService::class);
-        $atCreation = $this->createBooking('surgery', $this->surgeryService, 10000);
-        $this->recordSupplies($atCreation, 1500);
-        $fromPayScreen = $this->createBooking('surgery', $this->surgeryService, 10000);
-        $this->recordSupplies($fromPayScreen, 1500);
+        $booking = $this->createBooking('surgery', $this->surgeryService, 10000);
+        $this->recordSupplies($booking, 1500);
 
-        $this->assertEquals(
-            $service->debtForZeroPayment($atCreation),
-            $service->debtForZeroPayment($fromPayScreen)
-        );
+        // Still open: the patient may yet pay, so nothing is owed.
+        $this->assertEquals(0.0, $this->periodDebt());
 
-        $this->actingAs($this->user)->patch("/booking/{$fromPayScreen->id}/pay", [
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
         // supplies 1500 only.
-        $this->assertEquals(1500.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(1500.0, $this->periodDebt());
     }
 
     /** Real case (P-1): surgery booked at price 0 — supplies 1525, posted to 4070. */
@@ -288,7 +278,12 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(1525.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(1525.0, $this->periodDebt());
+        $this->assertSame(0.0, $this->ledgerDebt($booking, '4070'), 'nothing is booked before the payout');
+
+        $this->earnDues(2000);
+        $this->payOutPeriod();
+
         $this->assertSame(1525.0, $this->ledgerDebt($booking, '4070'));
     }
 
@@ -305,31 +300,32 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(650.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(650.0, $this->periodDebt());
+
+        $this->earnDues(2000);
+        $this->payOutPeriod();
+
         $this->assertSame(650.0, $this->ledgerDebt($booking, '4050'));
     }
 
-    /** Debt incurred at creation must not be stacked again by the pay-screen write-off. */
-    public function test_debt_from_creation_is_not_doubled_by_the_write_off(): void
+    /** Paying the same period twice never deducts a case twice. */
+    public function test_paying_the_period_again_does_not_deduct_twice(): void
     {
         $service = Service::create([
             'name' => 'مسح عدسه', 'dept' => 'laser', 'price' => 0, 'dev_treasury_fee' => 100,
             'one_eye_price' => 500, 'both_eyes_price' => 1100, 'center_type' => 'pct', 'center_val' => 0,
         ]);
         $booking = $this->createBooking('laser', $service, 550);
-        $claims = app(DoctorClaimsService::class);
-
-        // What CreateBookingAction records for an unpaid cash booking.
-        $this->doctor->syncDebtForBooking($booking->id, $claims->debtForZeroPayment($booking));
 
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        // center 500, once — in the records and in the ledger.
+        $this->earnDues(2000);
+        $this->payOutPeriod();
+        $this->payOutPeriod();
+
         $this->assertSame(500.0, $this->ledgerDebt($booking, '4050'));
-        $this->assertEquals(500.0, (float) $this->doctor->fresh()->doctor_debt_balance);
-        $this->assertSame(1, $this->doctor->debtSettlements()->where('booking_id', $booking->id)->count());
     }
 
     /** Supplies recorded after the write-off must still reach the doctor's debt. */
@@ -342,23 +338,20 @@ class DoctorZeroPaymentDebtTest extends TestCase
         ])->assertRedirect();
 
         // No supplies recorded yet at write-off time — nothing owed yet.
-        $this->assertEquals(0.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(0.0, $this->periodDebt());
 
         $this->recordSupplies($booking, 1525);
-        app(SyncBookingDoctorDuesAction::class)->execute($booking->fresh());
 
-        $this->assertEquals(1525.0, (float) $this->doctor->fresh()->doctor_debt_balance);
-        $this->assertSame(1, $this->doctor->debtSettlements()->where('booking_id', $booking->id)->count());
-        $this->assertSame(1525.0, $this->ledgerDebt($booking, '4070'));
+        $this->assertEquals(1525.0, $this->periodDebt());
     }
 
-    /** A debt is absorbed straight away by dues the doctor already earned and was not paid. */
-    public function test_debt_is_absorbed_by_unpaid_earned_dues(): void
+    /** The period's debt comes off its dues, capped at the dues — it never carries over. */
+    public function test_debt_is_deducted_from_the_period_dues(): void
     {
         $clinic = Service::create(['name' => 'كشف', 'dept' => 'clinic', 'price' => 1000, 'dev_treasury_fee' => 0]);
         $this->doctor->update(['fee_type' => 'percentage', 'fee_value' => 50]);
 
-        // Earned and unpaid: 50% of 1000 = 500 posted to the doctor's payable.
+        // Earned: 50% of 1000 = 500.
         $earned = $this->createBooking('clinic', $clinic, 1000);
         $this->actingAs($this->user)->patch("/booking/{$earned->id}/pay", [
             'paid_amount' => 1000, 'pay_method' => 'cash',
@@ -373,19 +366,89 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        // 500 of the 650 absorbed by the earned dues, 150 left outstanding.
-        $this->assertEquals(150.0, (float) $this->doctor->fresh()->doctor_debt_balance);
-
         $claims = app(DoctorClaimsService::class)->calculateClaims($this->doctor->id, null, null);
+        $this->assertEquals(500.0, $claims['gross_claims']);
+        $this->assertEquals(500.0, $claims['debt_deducted']);
         $this->assertEquals(0.0, $claims['net_due']);
-        $this->assertSame(650.0, $this->ledgerDebt($writtenOff, '4050'));
+
+        // Only what the dues covered is booked.
+        $this->payOutPeriod();
+        $this->assertSame(500.0, $this->ledgerDebt($writtenOff, '4050'));
     }
 
-    /** Live debt posted for a booking: Dr the doctor's payable / Cr $creditCode. */
+    /** The debt follows the booking: cancelling a written-off case clears it. */
+    public function test_cancelling_a_written_off_case_clears_its_debt(): void
+    {
+        $service = Service::create(['name' => 'كشف', 'dept' => 'clinic', 'price' => 1000, 'dev_treasury_fee' => 50]);
+        $booking = $this->createBooking('clinic', $service, 1000);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0, 'pay_method' => 'cash',
+        ])->assertRedirect();
+        $this->assertEquals(950.0, $this->periodDebt());
+
+        $booking->update(['status' => 'cancelled']);
+        $this->assertEquals(0.0, $this->periodDebt());
+
+        $booking->update(['status' => 'waiting']);
+        $booking->delete();
+        $this->assertEquals(0.0, $this->periodDebt());
+    }
+
+    /** The debt follows the booking: repricing a written-off case restates it. */
+    public function test_repricing_a_written_off_case_restates_its_debt(): void
+    {
+        $service = Service::create(['name' => 'كشف', 'dept' => 'clinic', 'price' => 1000, 'dev_treasury_fee' => 50]);
+        $booking = $this->createBooking('clinic', $service, 1000);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0, 'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $booking->update(['price' => 600]);
+
+        $this->assertEquals(550.0, $this->periodDebt());
+    }
+
+    /** The period's computed debt (what its claims deduct before the dues cap). */
+    private function periodDebt(): float
+    {
+        return (float) app(DoctorClaimsService::class)
+            ->calculateClaims($this->doctor->id, null, null)['doctor']['debt_balance'];
+    }
+
+    /** A collected clinic case earning the doctor $dues (fee switched to 100%). */
+    private function earnDues(float $dues): void
+    {
+        $this->doctor->update(['fee_type' => 'percentage', 'fee_value' => 100]);
+        $clinic = Service::create(['name' => 'كشف '.uniqid(), 'dept' => 'clinic', 'price' => $dues, 'dev_treasury_fee' => 0]);
+        $booking = $this->createBooking('clinic', $clinic, $dues);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => $dues, 'pay_method' => 'cash',
+        ])->assertRedirect();
+    }
+
+    /** Pay the doctor out for the whole period (the claims screen's pay action). */
+    private function payOutPeriod(): void
+    {
+        $this->actingAs($this->user);
+
+        app(RecordDoctorPaymentAction::class)->execute([
+            'doctor_id' => $this->doctor->id,
+            'amount' => 1,
+            'period_from' => '2026-05-01',
+            'period_to' => '2026-05-31',
+            'paid_at' => '2026-06-01',
+            'method' => 'cash',
+        ]);
+    }
+
+    /** Live debt deduction booked for a booking: Dr the doctor's payable / Cr $creditCode. */
     private function ledgerDebt(Booking $booking, string $creditCode): float
     {
         return round((float) JournalEntry::where('reference', $booking->file_no)
-            ->where('idempotency_key', 'like', "doctor_debt:{$booking->file_no}:%")
+            ->where('idempotency_key', 'like', PostDoctorDebtDeductionAction::KEY_PREFIX.":{$booking->file_no}:%")
             ->where('credit_account_id', Account::where('code', $creditCode)->value('id'))
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id')

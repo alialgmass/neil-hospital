@@ -15,7 +15,7 @@ use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\ServicePricingService;
 use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
-use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
+use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
 
@@ -27,7 +27,7 @@ class PayBookingController extends Controller
         private readonly AutoPostDoctorDuesAction $autoPostDoctorDues,
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly PostDelegatedDoctorDuesForPaymentAction $postDelegatedDues,
-        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
+        private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
         private readonly ServicePricingService $servicePricing,
     ) {}
 
@@ -116,26 +116,10 @@ class PayBookingController extends Controller
             $doctor = Doctor::find($booking->doctor_id);
 
             if ($doctor) {
+                // Dues are posted in full: a doctor's debt is computed per
+                // period and deducted when their dues are paid out
+                // (PostDoctorDebtDeductionAction), never netted off here.
                 $drShare = $this->shareForThisPayment($doctor, $booking, $newPaidTotal);
-
-                // Once the booking is collected in full, the debt that was
-                // booked against this doctor *for this very booking* no longer
-                // describes a loss — the money arrived. Release it rather
-                // than netting it off the share, which used to leave a
-                // fully-paid case still showing a "خصم مديونية الطبيب" line.
-                if ($payStatus === PayStatus::Paid) {
-                    $this->syncBookingDoctorDebt->release($booking, $doctor);
-                }
-
-                // Debt raised by *other* still-unpaid cases is different: it is
-                // a real outstanding liability, so it is settled out of this
-                // share. Logged per booking (DoctorDebtSettlement) so the claims
-                // report nets it out of "مستحق". The ledger already carries that
-                // debt (SyncBookingDoctorDebtAction), so the dues are posted in
-                // full — posting them net would deduct the debt twice.
-                if ($drShare > 0) {
-                    $doctor->settleDebtForBooking($booking->id, $drShare);
-                }
 
                 // Surgery: accrued once, net of supplies, on completion
                 // (SyncBookingDoctorDuesAction) — never gross-then-reversed.
@@ -179,21 +163,18 @@ class PayBookingController extends Controller
             return back()->with('error', 'لا يمكن تسجيل دفعة صفر — الحجز مسدد بالفعل.');
         }
 
+        // Nothing is recorded for the doctor here: a written-off case's debt
+        // is computed from the booking in its period's claims
+        // (DoctorClaimsService::isWrittenOff()), so cancelling or editing the
+        // booking later moves it with it.
         $booking->update([
             'pay_method' => $payMethod,
             'pay_status' => PayStatus::Paid,
         ]);
 
-        if ($booking->doctor_id && ! PayMethod::from($payMethod)->isThirdParty() && ! $this->doctorClaimsService->isInsuranceCase($booking)) {
-            $doctor = Doctor::find($booking->doctor_id);
-
-            if ($doctor) {
-                // Department-specific rule, shared with CreateBookingAction so a
-                // booking can never incur two different debts depending on
-                // which screen closed it out.
-                $this->syncBookingDoctorDebt->execute($booking);
-            }
-        }
+        // Dues accrued on earlier instalments no longer stand: the case
+        // earns the doctor nothing.
+        $this->syncBookingDoctorDues->execute($booking->fresh());
 
         return back()->with('success', 'تم تسجيل الحجز كغير محصَّل — أصبح المبلغ ديناً على الطبيب.');
     }

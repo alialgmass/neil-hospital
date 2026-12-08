@@ -8,7 +8,6 @@ use BackedEnum;
 use Illuminate\Support\Facades\DB;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
-use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Enums\DelegationRole;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
@@ -50,63 +49,25 @@ class DoctorClaimsService
             ->whereIn('status', ['pending', 'settled'])
             ->pluck('amount', 'booking_id');
 
-        // Per-booking debt already settled out of this doctor's share (see
-        // Doctor::settleDebtForBooking()) — subtracted below so a booking
-        // whose share was silently diverted to pay down old debt never
-        // keeps showing as still "مستحق" (see DoctorDebtSettlement).
-        $debtSettled = DB::table('doctor_debt_settlements')
-            ->where('doctor_id', $doctorId)
-            ->where('type', DebtEntryType::Settled->value)
-            ->select('booking_id', DB::raw('SUM(amount) as total'))
-            ->groupBy('booking_id')
-            ->pluck('total', 'booking_id');
-
-        // Bookings explicitly written off as doctor debt (a 0-payment pay
-        // action — see PayBookingController::writeOffAsDoctorDebt()): the
-        // whole price became a liability the doctor owes back, so nothing
-        // from it is newly payable — never computed a normal share.
-        $debtIncurred = DB::table('doctor_debt_settlements')
-            ->where('doctor_id', $doctorId)
-            ->where('type', DebtEntryType::Incurred->value)
-            ->select('booking_id', DB::raw('SUM(amount) as total'))
-            ->groupBy('booking_id')
-            ->pluck('total', 'booking_id');
-
-        // A written-off booking's own debt, absorbed when it arose by dues the
-        // doctor had already earned (see Doctor::syncDebtForBooking()) —
-        // deducted against that booking itself.
-        $debtOffset = DB::table('doctor_debt_settlements')
-            ->where('doctor_id', $doctorId)
-            ->where('type', DebtEntryType::Offset->value)
-            ->select('booking_id', DB::raw('SUM(amount) as total'))
-            ->groupBy('booking_id')
-            ->pluck('total', 'booking_id');
-
         $rows = [];
         $totalDrShare = 0.0;
         $totalDebtDeducted = 0.0;
 
         foreach ($bookings as $booking) {
-            // Only a booking closed out via the 0-payment write-off is
-            // "written off" (pay_status Paid with nothing ever collected) —
-            // an ordinary still-open Unpaid booking with pending debt (see
-            // CreateBookingAction) can still be paid normally later, and a
-            // booking that started unpaid but was later paid in full has
-            // paid_amount > 0, so both keep computing a real share.
-            $writtenOff = $debtIncurred->has($booking->id)
-                && $booking->pay_status === 'paid'
-                && (float) $booking->paid_amount === 0.0;
+            // A case closed out with nothing collected earns the doctor
+            // nothing and costs them its debt — computed from the booking as
+            // it stands now, so cancelling or editing it moves the debt too.
+            $isWrittenOff = $this->isWrittenOff($booking);
+            $debt = $isWrittenOff ? $this->debtForZeroPayment(Booking::findOrFail($booking->id)) : 0.0;
 
-            $grossShare = $writtenOff
+            $grossShare = $isWrittenOff
                 ? 0.0
                 : ($entitlements->has($booking->id)
                     ? (float) $entitlements[$booking->id]
                     : $this->computeDrShare($doctor, $booking));
-            // Debt settled at payment time is deducted from the period total
-            // (debt_deducted), never shown against an individual case — the
-            // case row always carries its full share.
-            $totalDebtDeducted += $writtenOff ? 0.0 : min($grossShare, (float) ($debtSettled[$booking->id] ?? 0));
-            $totalDebtDeducted += (float) ($debtOffset[$booking->id] ?? 0);
+            // The period's debt is deducted from the period total
+            // (debt_deducted), never shown against an individual case.
+            $totalDebtDeducted += $debt;
             $drShare = round($grossShare, 2);
             $totalDrShare += $drShare;
 
@@ -124,7 +85,7 @@ class DoctorClaimsService
                 'ins_amount' => (float) $booking->ins_amount,
                 'is_insurance' => $booking->pay_method === PayMethod::Insurance->value,
                 'dr_share' => $drShare,
-                'debt_incurred' => $writtenOff ? (float) $debtIncurred[$booking->id] : 0.0,
+                'debt_incurred' => $debt,
                 // Delegated/anesthesia fees withheld from this booking's own
                 // share. The receipt needs this to make its arithmetic add
                 // up: dr_share is already net of it, so without the
@@ -174,7 +135,6 @@ class DoctorClaimsService
 
         foreach ($delegationRows as $delegation) {
             $drShare = round((float) $delegation->amount, 2);
-            $totalDebtDeducted += min($drShare, (float) ($debtSettled[$delegation->booking_id] ?? 0));
             $totalDrShare += $drShare;
 
             $rows[] = [
@@ -468,14 +428,33 @@ class DoctorClaimsService
     }
 
     /**
-     * total_claims is the period's dues after the doctor's debt deduction:
-     * gross_claims (sum of every case's full share) minus debt_deducted (all
-     * debt settled out of this period's cases, applied to the total).
+     * A cash case closed out from the pay screen with nothing collected
+     * (pay status paid, nothing paid): the patient will never pay, so the
+     * cost the case assigns to the doctor is their debt.
      */
-    private function buildClaimsResult(Doctor $doctor, ?string $from, ?string $to, float $grossTotal, float $debtDeducted, array $rows): array
+    public function isWrittenOff(object $booking): bool
+    {
+        $status = $booking->status instanceof BackedEnum ? $booking->status->value : (string) $booking->status;
+        $payStatus = $booking->pay_status instanceof BackedEnum ? $booking->pay_status->value : (string) $booking->pay_status;
+        $payMethod = $booking->pay_method instanceof BackedEnum ? $booking->pay_method->value : (string) $booking->pay_method;
+
+        return $status !== 'cancelled'
+            && $payStatus === 'paid'
+            && (float) $booking->paid_amount <= 0
+            && ! (PayMethod::tryFrom($payMethod)?->isThirdParty() ?? true);
+    }
+
+    /**
+     * total_claims is the period's dues after the doctor's debt deduction:
+     * gross_claims (sum of every case's full share) minus debt_deducted (the
+     * debt of the period's own written-off cases, capped at the dues). The
+     * debt never carries over: once the period is paid it starts afresh.
+     */
+    private function buildClaimsResult(Doctor $doctor, ?string $from, ?string $to, float $grossTotal, float $periodDebt, array $rows): array
     {
         $grossTotal = round($grossTotal, 2);
-        $debtDeducted = round(min($grossTotal, $debtDeducted), 2);
+        $periodDebt = round($periodDebt, 2);
+        $debtDeducted = round(min($grossTotal, $periodDebt), 2);
         $total = round($grossTotal - $debtDeducted, 2);
 
         $paymentRecords = DoctorPayment::where('doctor_id', $doctor->id)
@@ -491,7 +470,7 @@ class DoctorClaimsService
                 'id' => $doctor->id,
                 'name' => $doctor->name,
                 'fee_type' => $doctor->fee_type->value,
-                'debt_balance' => (float) $doctor->doctor_debt_balance,
+                'debt_balance' => $periodDebt,
             ],
             'period_from' => $from,
             'period_to' => $to,

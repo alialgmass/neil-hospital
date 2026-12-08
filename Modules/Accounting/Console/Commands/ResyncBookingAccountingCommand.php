@@ -13,17 +13,13 @@ use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
-use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
-use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Models\DoctorDebtSettlement;
-use Modules\Doctor\Services\DoctorClaimsService;
 use Throwable;
 
 /**
- * Re-aligns every booking's posted revenue, doctor's dues and doctor's debt
- * with the booking's current price / collected amount — repairs bookings
+ * Re-aligns every booking's posted revenue and doctor's dues with the
+ * booking's current price / collected amount — repairs bookings
  * whose price was edited before edits re-synced the ledger.
  *
  * `--dry-run` only reads (the ledger tables are MyISAM, so nothing could be
@@ -42,24 +38,21 @@ class ResyncBookingAccountingCommand extends Command
     public function handle(
         ResyncBookingAccountingAction $resync,
         SyncBookingDoctorDuesAction $syncDoctorDues,
-        SyncBookingDoctorDebtAction $syncDoctorDebt,
-        DoctorClaimsService $doctorClaims,
     ): int {
         $isDryRun = (bool) $this->option('dry-run');
         $drifts = [];
         $failures = 0;
 
-        $this->bookingsToResync()->chunkById(200, function ($bookings) use ($isDryRun, $resync, $syncDoctorDues, $doctorClaims, &$drifts, &$failures): void {
+        $this->bookingsToResync()->chunkById(200, function ($bookings) use ($isDryRun, $resync, $syncDoctorDues, &$drifts, &$failures): void {
             foreach ($bookings as $booking) {
-                $drift = $this->drift($booking, $syncDoctorDues, $doctorClaims);
+                $drift = $this->drift($booking, $syncDoctorDues);
 
                 if ($drift !== null) {
                     $drifts[] = $drift;
                 }
 
                 // Every step is idempotent, so a booking already in line
-                // posts nothing — it is still run, to catch what the preview
-                // does not measure (debt left on a doctor no longer on it).
+                // posts nothing.
                 if ($isDryRun) {
                     continue;
                 }
@@ -74,12 +67,10 @@ class ResyncBookingAccountingCommand extends Command
         });
 
         $this->table(
-            ['ملف', 'إيراد مرحّل', 'المحصّل', 'مستحقات مرحّلة', 'المستحقات الصحيحة', 'مديونية مسجّلة', 'المديونية الصحيحة'],
+            ['ملف', 'إيراد مرحّل', 'المحصّل', 'مستحقات مرحّلة', 'المستحقات الصحيحة'],
             $drifts,
         );
         $this->info(($isDryRun ? 'سيتم تعديل ' : 'تم تعديل ').count($drifts).' حجز.');
-
-        $this->releaseDebtOfDeletedBookings($syncDoctorDebt, $isDryRun);
 
         $this->reportPaidBookingsOffTheirNetDue();
 
@@ -93,27 +84,8 @@ class ResyncBookingAccountingCommand extends Command
     }
 
     /**
-     * Debt whose booking was deleted before deletion released it.
-     */
-    private function releaseDebtOfDeletedBookings(SyncBookingDoctorDebtAction $syncDoctorDebt, bool $isDryRun): void
-    {
-        $released = array_filter(
-            $syncDoctorDebt->releaseOrphaned($isDryRun),
-            fn (array $row): bool => $row['amount'] > 0,
-        );
-
-        if ($released === []) {
-            return;
-        }
-
-        $this->warn(($isDryRun ? 'سيتم إلغاء' : 'تم إلغاء').' مديونية حجوزات محذوفة:');
-        $this->table(['الطبيب', 'المبلغ'], array_map(fn (array $row): array => [$row['doctor'], (string) $row['amount']], $released));
-    }
-
-    /**
-     * Bookings that already carry ledger entries or doctor debt, plus cash
-     * write-offs; cancelled ones only for the debt they still carry. Bookings
-     * never posted (historical imports) are not back-posted.
+     * Non-cancelled bookings that already carry revenue or dues entries.
+     * Bookings never posted (historical imports) are not back-posted.
      *
      * @return Builder<Booking>
      */
@@ -125,21 +97,10 @@ class ResyncBookingAccountingCommand extends Command
             ->distinct()
             ->pluck('reference');
 
-        $bookingsWithDebt = DoctorDebtSettlement::where('type', DebtEntryType::Incurred->value)->distinct()->pluck('booking_id');
-
         return Booking::query()
-            ->where(fn (Builder $query) => $query
-                ->where('status', '!=', CancelledState::$name)
-                ->orWhereIn('id', $bookingsWithDebt))
+            ->where('status', '!=', CancelledState::$name)
             ->when($this->option('file'), fn (Builder $query, string $fileNo) => $query->where('file_no', $fileNo))
-            ->where(fn (Builder $query) => $query
-                ->whereIn('file_no', $postedFileNos)
-                ->orWhereIn('id', $bookingsWithDebt)
-                ->orWhere(fn (Builder $writeOffs) => $writeOffs
-                    ->where('pay_status', PayStatus::Paid->value)
-                    ->where('paid_amount', '<=', 0)
-                    ->where('pay_method', PayMethod::Cash->value)
-                    ->whereNotNull('doctor_id')))
+            ->whereIn('file_no', $postedFileNos)
             ->orderBy('visit_date')
             ->orderBy('created_at');
     }
@@ -150,17 +111,8 @@ class ResyncBookingAccountingCommand extends Command
      *
      * @return array<int, string>|null
      */
-    private function drift(Booking $booking, SyncBookingDoctorDuesAction $syncDoctorDues, DoctorClaimsService $doctorClaims): ?array
+    private function drift(Booking $booking, SyncBookingDoctorDuesAction $syncDoctorDues): ?array
     {
-        // A cancelled booking is no case at all: only the debt it left behind is compared.
-        if ($booking->status instanceof CancelledState) {
-            $debt = round((float) DoctorDebtSettlement::where('booking_id', $booking->id)
-                ->where('type', DebtEntryType::Incurred->value)
-                ->sum('amount'), 2);
-
-            return $debt > 0 ? [$booking->file_no, '—', '—', '—', '—', (string) $debt, '0 (ملغي)'] : null;
-        }
-
         $postedRevenue = $this->postedRevenue($booking);
         $paid = round((float) $booking->paid_amount, 2);
         $revenueDrifts = $postedRevenue !== null && $booking->pay_method !== PayMethod::Insurance && $postedRevenue !== $paid;
@@ -168,10 +120,7 @@ class ResyncBookingAccountingCommand extends Command
         $dues = $syncDoctorDues->preview($booking);
         $duesDrifts = $dues !== null && ($dues['posted'] > 0 || $postedRevenue !== null) && ($dues['posted'] !== $dues['target'] || $dues['misposted']);
 
-        [$debt, $debtTarget] = $this->debt($booking, $doctorClaims);
-        $debtDrifts = $debt !== $debtTarget;
-
-        if (! $revenueDrifts && ! $duesDrifts && ! $debtDrifts) {
+        if (! $revenueDrifts && ! $duesDrifts) {
             return null;
         }
 
@@ -181,8 +130,6 @@ class ResyncBookingAccountingCommand extends Command
             (string) $paid,
             $dues === null ? '—' : (string) $dues['posted'],
             $dues === null ? '—' : (string) $dues['target'],
-            (string) $debt,
-            (string) $debtTarget,
         ];
     }
 
@@ -198,34 +145,6 @@ class ResyncBookingAccountingCommand extends Command
         }
 
         return round((float) $entries->whereNull('reversed_at')->sum('amount'), 2);
-    }
-
-    /**
-     * The debt booked against the booking's doctor and the debt the case
-     * currently assigns (released once collected in full).
-     *
-     * @return array{0: float, 1: float}
-     */
-    private function debt(Booking $booking, DoctorClaimsService $doctorClaims): array
-    {
-        $doctor = $booking->doctor_id ? Doctor::find($booking->doctor_id) : null;
-
-        if ($doctor === null) {
-            return [0.0, 0.0];
-        }
-
-        $booked = round($doctor->debtIncurredFor($booking->id), 2);
-        $isWrittenOff = $booking->pay_status === PayStatus::Paid
-            && (float) $booking->paid_amount <= 0
-            && $booking->pay_method === PayMethod::Cash;
-
-        if ($booked <= 0 && ! $isWrittenOff) {
-            return [$booked, $booked];
-        }
-
-        $isCollectedInFull = $booking->pay_status === PayStatus::Paid && (float) $booking->paid_amount > 0;
-
-        return [$booked, $isCollectedInFull ? 0.0 : round(max(0.0, $doctorClaims->debtForZeroPayment($booking)), 2)];
     }
 
     /**

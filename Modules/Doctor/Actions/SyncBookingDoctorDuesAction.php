@@ -9,13 +9,10 @@ use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
 use Modules\Booking\Enums\PayMethod;
-use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
-use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Enums\EntitlementStatus;
 use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Models\DoctorDebtSettlement;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Services\DoctorClaimsService;
 
@@ -26,8 +23,8 @@ use Modules\Doctor\Services\DoctorClaimsService;
  *
  * The target is the doctor's share of the whole paid amount, computed exactly
  * like PayBookingController does for payments (as a single first payment),
- * in full: debt settled out of it lives in the ledger on its own
- * (SyncBookingDoctorDebtAction), so it is never netted off the dues.
+ * in full: the doctor's debt is computed per period and deducted when
+ * their dues are paid out (PostDoctorDebtDeductionAction), never here.
  * When the posted dues differ, they are reversed and the target is reposted.
  */
 class SyncBookingDoctorDuesAction
@@ -36,7 +33,6 @@ class SyncBookingDoctorDuesAction
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly AutoPostDoctorDuesAction $autoPostDoctorDues,
         private readonly JournalService $journalService,
-        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     /**
@@ -60,12 +56,6 @@ class SyncBookingDoctorDuesAction
         if (DoctorEntitlement::where('booking_id', $booking->id)
             ->where('status', EntitlementStatus::Settled)
             ->exists()) {
-            return;
-        }
-
-        if ($this->isUncollectedCase($booking)) {
-            $this->syncUncollectedDebt($booking);
-
             return;
         }
 
@@ -112,36 +102,6 @@ class SyncBookingDoctorDuesAction
     }
 
     /**
-     * A cash case where nothing was collected and the doctor carries the
-     * hospital's cut as debt instead of earning dues: either closed out by a
-     * zero-payment write-off, or still open with debt already incurred at
-     * creation (see CreateBookingAction::recordDoctorDebtIfUnpaid()).
-     */
-    private function isUncollectedCase(Booking $booking): bool
-    {
-        if ((float) $booking->paid_amount > 0
-            || $booking->doctor_id === null
-            || $this->doctorClaimsService->isInsuranceCase($booking)) {
-            return false;
-        }
-
-        return $booking->pay_status === PayStatus::Paid
-            || DoctorDebtSettlement::where('booking_id', $booking->id)
-                ->where('type', DebtEntryType::Incurred->value)
-                ->exists();
-    }
-
-    /**
-     * The debt depends on figures that can arrive after the write-off — a
-     * surgery's supplies are recorded once it is performed — so it is
-     * recomputed here rather than frozen at the moment of the write-off.
-     */
-    private function syncUncollectedDebt(Booking $booking): void
-    {
-        $this->syncBookingDoctorDebt->execute($booking);
-    }
-
-    /**
      * What execute() would align a cash booking's dues to, without writing:
      * null when the booking's dues are not accrued through this action.
      *
@@ -154,7 +114,6 @@ class SyncBookingDoctorDuesAction
             ->exists();
 
         if ($isSettled
-            || $this->isUncollectedCase($booking)
             || ! $booking->canAccrueDoctorDues()
             || $booking->defersDoctorDuesUntilCompletion()) {
             return null;

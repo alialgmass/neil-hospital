@@ -114,13 +114,13 @@ class BookingDoctorDelegationTest extends TestCase
      * fees, or the service price for laser/lasik). A case scheduled without
      * any of those yet therefore incurs nothing at booking time — see
      * DoctorZeroPaymentDebtTest for the creation rule. These tests are about
-     * how a later paid case nets against existing debt, so the debt is seeded
-     * directly here.
+     * how a period's paid case nets against debt, so the debt comes from a
+     * written-off case carrying its supplies.
      */
     private function seedPrimaryDoctorDebt(float $amount): string
     {
-        // Debt is tracked per booking (the ledger has a booking_id foreign
-        // key), so the seeded case needs a real booking of its own.
+        // Written off: closed as paid with nothing collected — its supplies
+        // are what it costs the doctor.
         $booking = Booking::create([
             'file_no' => 'MRN-SEED-'.uniqid(),
             'patient_name' => 'حالة سابقة',
@@ -137,7 +137,7 @@ class BookingDoctorDelegationTest extends TestCase
             'created_by' => $this->user->id,
         ]);
 
-        $this->primaryDoctor->incurDebtForBooking($booking->id, $amount);
+        Surgery::create(['booking_id' => $booking->id, 'dept' => 'surgery', 'supply_total' => $amount]);
 
         return $booking->id;
     }
@@ -147,7 +147,6 @@ class BookingDoctorDelegationTest extends TestCase
         $booking = $this->bookAndSchedule('cash', 5000);
 
         $this->seedPrimaryDoctorDebt(5000.0);
-        $this->assertEquals(5000.0, (float) $this->primaryDoctor->fresh()->doctor_debt_balance);
 
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'paid_amount' => 5000,
@@ -155,10 +154,12 @@ class BookingDoctorDelegationTest extends TestCase
         ])->assertRedirect();
 
         // Surgery share (paid - supplies = 5000) minus the delegated amount
-        // (300) = 4700, settled entirely out of the pre-existing 5000 debt —
-        // leaving 300 of debt still outstanding, and no dues journal for the
-        // primary doctor since none of it was actually payable this time.
-        $this->assertEquals(300.0, (float) $this->primaryDoctor->fresh()->doctor_debt_balance);
+        // (300) = 4700, earned in full; the period's 5000 debt is left as it
+        // was — it comes off the period total when the doctor is paid out.
+        $claims = app(DoctorClaimsService::class)
+            ->calculateClaims($this->primaryDoctor->id, '2026-01-01', '2026-12-31');
+        $this->assertEquals(4700.0, $claims['gross_claims']);
+        $this->assertEquals(5000.0, $claims['doctor']['debt_balance']);
 
         $delegation = BookingDoctorDelegation::where('booking_id', $booking->id)->firstOrFail();
         $this->assertEquals(DelegationStatus::Settled, $delegation->status);
@@ -181,10 +182,9 @@ class BookingDoctorDelegationTest extends TestCase
             'pay_method' => 'cash',
         ])->assertRedirect();
 
-        // The 4700 share (5000 surgery share − 300 delegated) was consumed
-        // entirely settling the doctor's pre-existing 5000 debt (see the
-        // cash-payment test above) — none of it is newly payable, so the
-        // claims report must not still show it as "مستحق".
+        // The 4700 share (5000 surgery share − 300 delegated) is consumed
+        // entirely by the period's 5000 debt — none of it is payable, so the
+        // claims report must not show it as "مستحق".
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($this->primaryDoctor->id, '2026-01-01', '2026-12-31');
 

@@ -40,13 +40,11 @@ class PostDelegatedDoctorDuesForPaymentAction
             }
 
             $amount = (float) $delegation->amount;
-            $settled = $amount > 0 ? $doctor->settleDebtForBooking($booking->id, $amount) : 0.0;
-            $netShare = $amount - $settled;
 
-            if ($netShare > 0) {
+            if ($amount > 0) {
                 $this->autoPostDoctorDues->execute(
                     dept: $booking->dept,
-                    amount: $netShare,
+                    amount: $amount,
                     doctorId: $doctor->id,
                     doctorName: $doctor->name,
                     reference: $booking->file_no,

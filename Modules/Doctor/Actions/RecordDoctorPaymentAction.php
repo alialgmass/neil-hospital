@@ -14,6 +14,7 @@ class RecordDoctorPaymentAction
         private readonly ActivityLogService $activityLogService,
         private readonly AutoPostDoctorPaymentAction $autoPost,
         private readonly SettleDoctorEntitlementsAction $settleDoctorEntitlements,
+        private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
     ) {}
 
     public function execute(array $data): DoctorPayment
@@ -28,6 +29,9 @@ class RecordDoctorPaymentAction
 
             $this->autoPost->execute($payment, $doctor->name);
             $this->settleDoctorEntitlements->execute($payment);
+
+            // The period's debt is booked now, as it is taken off the dues paid.
+            $this->postDoctorDebtDeduction->execute($payment);
 
             $this->activityLogService->log(
                 action: 'payment',

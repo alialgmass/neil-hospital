@@ -701,17 +701,17 @@ function printInvoice() {
                     </div>
                 </div>
 
-                <!-- Outstanding debt on the doctor (unpaid bookings — service price is charged to the doctor) -->
+                <!-- The period's debt: its bookings the patient paid nothing for (computed, never stored) -->
                 <div
                     v-if="(claims.doctor.debt_balance ?? 0) > 0"
                     class="shrink-0 border-b border-hospital-border bg-hospital-danger-pale/50 px-4 py-3"
                 >
                     <p class="text-xs font-bold text-hospital-danger">
-                        دين على الطبيب (حجوزات لم يدفع المريض قيمتها):
+                        دين على الطبيب في الفترة (حجوزات دفع فيها المريض صفر):
                         {{ fmt(claims.doctor.debt_balance ?? 0) }} ج
                     </p>
                     <p class="mt-0.5 text-[11px] text-hospital-text-2">
-                        يُخصم تلقائياً من مستحقات الطبيب القادمة.
+                        يُخصم من مستحقات هذه الفترة عند الصرف، ويبدأ من جديد بعدها.
                     </p>
                 </div>
 

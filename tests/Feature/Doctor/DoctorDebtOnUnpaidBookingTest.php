@@ -15,8 +15,9 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Business rule: عندما patient_paid = 0، سعر الخدمة (بعد خصم رسم خزنة
- * التطوير) يصبح دينًا على الطبيب، يُخصم من مستحقاته القادمة.
+ * Business rule: حجز كاش المريض دفع فيه صفر (اتقفل من شاشة الدفع) — سعر
+ * الخدمة (بعد خصم رسم خزنة التطوير) يصبح دينًا على الطبيب، يُخصم من مستحقات
+ * نفس الفترة عند الصرف. الدين مش متخزن: بيتحسب من الحجوزات.
  */
 class DoctorDebtOnUnpaidBookingTest extends TestCase
 {
@@ -50,7 +51,7 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
         ]);
     }
 
-    public function test_creating_an_unpaid_cash_booking_adds_debt_on_the_doctor(): void
+    public function test_an_open_unpaid_booking_is_not_debt_until_written_off(): void
     {
         $this->actingAs($this->user)->post('/booking', [
             'patient_name' => 'مريض بلا دفع', 'dept' => 'clinic', 'eye_side' => 'OD', 'visit_date' => '2026-05-10',
@@ -60,28 +61,32 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
             'pay_method' => 'cash', 'pay_status' => 'unpaid', 'status' => 'waiting',
         ])->assertRedirect();
 
-        // Debt = price (1000) - dev_treasury_fee (50) = 950.
-        $this->assertEquals(950.0, (float) $this->doctor->fresh()->doctor_debt_balance);
-
-        $booking = Booking::latest('id')->first();
-        $this->assertDatabaseHas('doctor_debt_settlements', [
-            'doctor_id' => $this->doctor->id,
-            'booking_id' => $booking->id,
-            'amount' => 950,
-            'type' => 'incurred',
-        ]);
-
-        // The booking is still Unpaid (not closed via the 0-payment
-        // write-off) — it can still be paid normally later, so the claims
-        // report keeps computing its real share, not 0. Only a booking
-        // explicitly written off (Paid, nothing ever collected — see
-        // PayBookingControllerTest) shows debt_incurred and a 0 share.
-        $result = app(DoctorClaimsService::class)
-            ->calculateClaims($this->doctor->id, '2026-01-01', '2026-12-31');
+        // Still open — it can be paid normally later, so it is no debt yet
+        // and the claims report keeps computing its real share.
+        $result = $this->claims();
 
         // 40% of (price 1000 − dev fee 50) = 380.
         $this->assertEquals(380.0, $result['rows'][0]['dr_share']);
         $this->assertEquals(0.0, $result['rows'][0]['debt_incurred']);
+        $this->assertEquals(0.0, $result['doctor']['debt_balance']);
+
+        // Closed out with nothing collected: debt = price 1000 − dev fee 50.
+        $booking = Booking::latest('id')->first();
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0, 'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $result = $this->claims();
+        $this->assertEquals(0.0, $result['rows'][0]['dr_share']);
+        $this->assertEquals(950.0, $result['rows'][0]['debt_incurred']);
+        $this->assertEquals(950.0, $result['doctor']['debt_balance']);
+        $this->assertDatabaseCount('doctor_debt_settlements', 0);
+    }
+
+    private function claims(): array
+    {
+        return app(DoctorClaimsService::class)
+            ->calculateClaims($this->doctor->id, '2026-01-01', '2026-12-31');
     }
 
     public function test_fully_paid_booking_creates_no_debt(): void
@@ -94,12 +99,12 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
             'pay_method' => 'cash', 'pay_status' => 'paid', 'status' => 'waiting',
         ])->assertRedirect();
 
-        $this->assertEquals(0.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->assertEquals(0.0, $this->claims()['doctor']['debt_balance']);
     }
 
-    public function test_future_dues_are_settled_against_outstanding_debt(): void
+    public function test_the_period_debt_is_deducted_from_the_period_dues(): void
     {
-        // Booking #1: unpaid → doctor owes 950.
+        // Booking #1: written off → doctor owes 950.
         $this->actingAs($this->user)->post('/booking', [
             'patient_name' => 'مريض 1', 'dept' => 'clinic', 'eye_side' => 'OD', 'visit_date' => '2026-05-10',
             'service_id' => $this->service->id, 'service_name' => $this->service->name,
@@ -108,12 +113,13 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
             'pay_method' => 'cash', 'pay_status' => 'unpaid', 'status' => 'waiting',
         ])->assertRedirect();
 
-        $this->assertEquals(950.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+        $this->actingAs($this->user)->patch('/booking/'.Booking::latest('id')->value('id').'/pay', [
+            'paid_amount' => 0, 'pay_method' => 'cash',
+        ])->assertRedirect();
 
         // Booking #2: fully paid cash → doctor share = 40% of (1000-50) = 380,
-        // entirely settled against the 950 debt, so the balance drops to
-        // 950 - 380 = 570. The dues are still posted in full: the debt is
-        // already in the ledger on its own, so netting them would deduct it twice.
+        // posted in full; the debt comes off the period total, capped at the
+        // dues, and does not carry over.
         $booking2 = Booking::create([
             'file_no' => 'MRN-'.uniqid(),
             'patient_name' => 'مريض 2',
@@ -137,6 +143,10 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
         ])->assertRedirect();
 
         $this->assertEquals(380.0, (float) JournalEntry::where('idempotency_key', "doctor_dues:{$booking2->file_no}:1000")->sole()->amount);
-        $this->assertEquals(570.0, (float) $this->doctor->fresh()->doctor_debt_balance);
+
+        $result = $this->claims();
+        $this->assertEquals(380.0, $result['gross_claims']);
+        $this->assertEquals(380.0, $result['debt_deducted']);
+        $this->assertEquals(0.0, $result['net_due']);
     }
 }

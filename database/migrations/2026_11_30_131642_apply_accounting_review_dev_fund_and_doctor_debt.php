@@ -7,7 +7,6 @@ use Illuminate\Support\Str;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
-use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 
 /**
@@ -33,7 +32,8 @@ return new class extends Migration
         $this->retireOutOfGuideAccounts();
         $this->carveDevelopmentFundOutOfRevenue();
         $this->resyncDoctorDues();
-        $this->restateDoctorDebt();
+        // Step 3 (restating stored doctor debt) is superseded: doctor debt is
+        // no longer stored — see 2026_12_08 convert_doctor_debt_to_computed.
     }
 
     public function down(): void
@@ -134,35 +134,5 @@ return new class extends Migration
                 Log::warning("accounting review: doctor dues for {$doctorId} failed — {$e->getMessage()}");
             }
         }
-    }
-
-    private function restateDoctorDebt(): void
-    {
-        $bookingsWithDebt = DB::table('doctor_debt_settlements')->where('type', 'incurred')->pluck('booking_id')->unique();
-
-        // Start every doctor's debt records afresh — they are rebuilt below,
-        // once per case, from each case's current figure.
-        DB::table('doctor_debt_settlements')->delete();
-        DB::table('doctors')->update(['doctor_debt_balance' => 0]);
-
-        $sync = app(SyncBookingDoctorDebtAction::class);
-
-        Booking::query()
-            ->whereNotNull('doctor_id')
-            ->where('paid_amount', '<=', 0)
-            ->where('pay_method', 'cash')
-            ->whereNull('ins_company_id')
-            ->where('status', '!=', 'cancelled')
-            ->where(fn ($q) => $q->where('pay_status', 'paid')->orWhereIn('id', $bookingsWithDebt))
-            ->orderBy('visit_date')
-            ->orderBy('created_at')
-            ->get()
-            ->each(function (Booking $booking) use ($sync): void {
-                try {
-                    DB::transaction(fn () => $sync->execute($booking));
-                } catch (Throwable $e) {
-                    Log::warning("accounting review: doctor debt for {$booking->file_no} failed — {$e->getMessage()}");
-                }
-            });
     }
 };

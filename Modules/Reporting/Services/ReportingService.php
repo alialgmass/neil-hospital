@@ -5,6 +5,7 @@ namespace Modules\Reporting\Services;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Admin\Enums\SystemModule;
+use Modules\Booking\Models\Booking;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
@@ -81,41 +82,8 @@ class ReportingService
 
         $doctors = Doctor::whereIn('id', $bookings->pluck('doctor_id')->unique())->get()->keyBy('id');
 
-        // Per (doctor, booking) debt already settled out of that doctor's
-        // share (see Doctor::settleDebtForBooking()) — netted out below so a
-        // booking whose share was diverted to pay down old debt never keeps
-        // showing as still "مستحق" (see DoctorDebtSettlement).
-        $debtSettled = DB::table('doctor_debt_settlements')
-            ->when($doctorId, fn ($q, $v) => $q->where('doctor_id', $v))
-            ->where('type', 'settled')
-            ->select('doctor_id', 'booking_id', DB::raw('SUM(amount) as total'))
-            ->groupBy('doctor_id', 'booking_id')
-            ->get()
-            ->keyBy(fn ($row) => "{$row->doctor_id}:{$row->booking_id}");
-
-        // Bookings explicitly written off as doctor debt (a 0-payment pay
-        // action — see PayBookingController::writeOffAsDoctorDebt()): the
-        // whole price became a liability the doctor owes back, so nothing
-        // from it is newly payable — never computed a normal share.
-        $debtIncurred = DB::table('doctor_debt_settlements')
-            ->when($doctorId, fn ($q, $v) => $q->where('doctor_id', $v))
-            ->where('type', 'incurred')
-            ->pluck('booking_id')
-            ->flip();
-
-        // A written-off booking's own debt absorbed by earned dues when it
-        // arose (see Doctor::syncDebtForBooking()) — deducted like the
-        // claims statement does.
-        $debtOffset = DB::table('doctor_debt_settlements')
-            ->when($doctorId, fn ($q, $v) => $q->where('doctor_id', $v))
-            ->where('type', 'offset')
-            ->select('doctor_id', 'booking_id', DB::raw('SUM(amount) as total'))
-            ->groupBy('doctor_id', 'booking_id')
-            ->get()
-            ->keyBy(fn ($row) => "{$row->doctor_id}:{$row->booking_id}");
-
         $rows = $bookings->groupBy('doctor_id')
-            ->map(function ($doctorBookings, $doctorId) use ($doctors, $debtSettled, $debtIncurred, $debtOffset) {
+            ->map(function ($doctorBookings, $doctorId) use ($doctors) {
                 $doctor = $doctors->get($doctorId);
                 if (! $doctor) {
                     return null;
@@ -127,24 +95,21 @@ class ReportingService
 
                 // computeDrShare() already nets out any delegated/anesthesia
                 // amount for this booking (see DoctorClaimsService::delegatedTotal()).
-                $doctorClaim = (float) $doctorBookings->sum(function ($booking) use ($doctor, $debtSettled, $debtIncurred) {
-                    // Only a booking closed out via the 0-payment write-off
-                    // (Paid with nothing ever collected) is "written off" —
-                    // one that started unpaid but was later paid in full has
-                    // paid_amount > 0 and still keeps a real share.
-                    if ($debtIncurred->has($booking->id) && (float) $booking->paid_amount === 0.0) {
+                // A case closed out with nothing collected earns no share and
+                // its debt comes off the period's dues — computed from the
+                // booking as it stands, same rule as the claims statement.
+                $periodDebt = 0.0;
+                $doctorClaim = (float) $doctorBookings->sum(function ($booking) use ($doctor, &$periodDebt) {
+                    if ($this->doctorClaimsService->isWrittenOff($booking)) {
+                        $periodDebt += $this->doctorClaimsService->debtForZeroPayment(Booking::findOrFail($booking->id));
+
                         return 0.0;
                     }
 
-                    $share = $this->doctorClaimsService->computeDrShare($doctor, $booking);
-                    $settled = (float) ($debtSettled->get("{$doctor->id}:{$booking->id}")->total ?? 0);
-
-                    return max(0.0, round($share - $settled, 2));
+                    return round($this->doctorClaimsService->computeDrShare($doctor, $booking), 2);
                 });
 
-                $doctorClaim = max(0.0, $doctorClaim - (float) $doctorBookings->sum(
-                    fn ($booking) => (float) ($debtOffset->get("{$doctor->id}:{$booking->id}")->total ?? 0)
-                ));
+                $doctorClaim = max(0.0, $doctorClaim - $periodDebt);
 
                 return (object) [
                     'doctor_id' => $doctor->id,
@@ -156,7 +121,7 @@ class ReportingService
                     'net_billed' => $netBilled,
                     'doctor_claim' => round($doctorClaim, 2),
                     'center_share' => round($netBilled - $doctorClaim, 2),
-                    'debt_balance' => (float) $doctor->doctor_debt_balance,
+                    'debt_balance' => round($periodDebt, 2),
                     'last_visit' => $doctorBookings->max('visit_date'),
                 ];
             })
@@ -189,11 +154,7 @@ class ReportingService
                 continue;
             }
 
-            $netAmount = (float) $lines->sum(function ($line) use ($delegateDoctorId, $debtSettled) {
-                $settled = (float) ($debtSettled->get("{$delegateDoctorId}:{$line->booking_id}")->total ?? 0);
-
-                return max(0.0, round((float) $line->amount - $settled, 2));
-            });
+            $netAmount = (float) $lines->sum(fn ($line) => round((float) $line->amount, 2));
             $cases = $lines->pluck('booking_id')->unique()->count();
             $lastVisit = $lines->max('visit_date');
 
@@ -217,7 +178,7 @@ class ReportingService
                 'net_billed' => 0.0,
                 'doctor_claim' => round($netAmount, 2),
                 'center_share' => 0.0,
-                'debt_balance' => (float) $doctor->doctor_debt_balance,
+                'debt_balance' => 0.0,
                 'last_visit' => $lastVisit,
             ]);
         }

@@ -1,27 +1,22 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Log;
 
 /**
- * Data repair: cancelling or deleting a booking never released the debt its
- * creation had put on the doctor (an unpaid cash booking books its cost as
- * doctor debt), so doctors carried debt for cases that no longer exist.
- * `bookings:resync-accounting` now releases the debt of cancelled bookings
- * and of deleted ones; it is idempotent, so re-running posts nothing new.
+ * Superseded by 2026_12_08_074609_convert_doctor_debt_to_computed: doctor debt
+ * is no longer stored, so there is no stored debt of cancelled or deleted
+ * bookings left to release. Kept as a no-op so servers that already ran it
+ * and servers that did not end in the same state.
  */
 return new class extends Migration
 {
     public function up(): void
     {
-        Artisan::call('bookings:resync-accounting');
-
-        Log::info('bookings:resync-accounting (cancelled / deleted bookings debt)', ['output' => Artisan::output()]);
+        //
     }
 
     public function down(): void
     {
-        // A ledger repair — the reversals it posted are themselves the audit trail.
+        //
     }
 };

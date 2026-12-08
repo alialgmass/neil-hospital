@@ -19,8 +19,9 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * Editing a booking's amounts re-syncs its revenue, its doctor's dues and its
- * doctor's debt — whatever state the booking was in.
+ * Editing a booking's amounts re-syncs its revenue and its doctor's dues —
+ * whatever state the booking was in. The doctor's debt is computed from the
+ * booking, so it follows every edit with nothing to re-sync.
  */
 class EditPriceResyncTest extends TestCase
 {
@@ -117,6 +118,12 @@ class EditPriceResyncTest extends TestCase
         return app(DoctorClaimsService::class)->debtForZeroPayment($booking->fresh());
     }
 
+    private function periodDebt(Doctor $doctor): float
+    {
+        return (float) app(DoctorClaimsService::class)
+            ->calculateClaims($doctor->id, null, null)['doctor']['debt_balance'];
+    }
+
     public function test_repricing_a_paid_booking_moves_the_collection_revenue_and_dues_with_it(): void
     {
         $booking = $this->book();
@@ -144,17 +151,13 @@ class EditPriceResyncTest extends TestCase
         $this->assertEquals(200, $this->liveDues($booking));
     }
 
-    public function test_repricing_an_unpaid_booking_restates_its_doctor_debt(): void
+    public function test_repricing_an_open_unpaid_booking_puts_no_debt_on_the_doctor(): void
     {
         $booking = $this->book();
-        $debtBefore = $this->doctor->fresh()->debtIncurredFor($booking->id);
-        $this->assertGreaterThan(0, $debtBefore);
 
-        $booking = $this->edit($booking, ['price' => 900]);
+        $this->edit($booking, ['price' => 900]);
 
-        $debtAfter = $this->doctor->fresh()->debtIncurredFor($booking->id);
-        $this->assertEquals($this->expectedDebt($booking), $debtAfter);
-        $this->assertGreaterThan($debtBefore, $debtAfter);
+        $this->assertEquals(0, $this->periodDebt($this->doctor));
     }
 
     public function test_repricing_a_written_off_booking_restates_its_doctor_debt(): void
@@ -166,7 +169,8 @@ class EditPriceResyncTest extends TestCase
         $booking = $this->edit($booking, ['price' => 300, 'pay_status' => 'paid']);
 
         $this->assertSame(PayStatus::Paid, $booking->pay_status);
-        $this->assertEquals($this->expectedDebt($booking), $this->doctor->fresh()->debtIncurredFor($booking->id));
+        $this->assertGreaterThan(0, $this->expectedDebt($booking));
+        $this->assertEquals($this->expectedDebt($booking), $this->periodDebt($this->doctor));
     }
 
     public function test_collecting_part_of_an_unpaid_booking_through_the_edit_posts_revenue_and_dues(): void
@@ -181,14 +185,13 @@ class EditPriceResyncTest extends TestCase
         $this->assertEquals(100, $this->liveDues($booking));
     }
 
-    public function test_collecting_an_unpaid_booking_in_full_through_the_edit_releases_its_debt(): void
+    public function test_collecting_an_unpaid_booking_in_full_through_the_edit_posts_revenue_and_dues(): void
     {
         $booking = $this->book();
-        $this->assertGreaterThan(0, $this->doctor->fresh()->debtIncurredFor($booking->id));
 
         $booking = $this->edit($booking, ['paid_amount' => 500, 'pay_status' => 'paid']);
 
-        $this->assertEquals(0, $this->doctor->fresh()->debtIncurredFor($booking->id));
+        $this->assertEquals(0, $this->periodDebt($this->doctor));
         $this->assertEquals(500, $this->liveRevenue($booking));
         $this->assertEquals(250, $this->liveDues($booking));
     }
@@ -205,15 +208,17 @@ class EditPriceResyncTest extends TestCase
         $this->assertEquals(250, $this->liveDues($booking, $this->otherDoctor));
     }
 
-    public function test_changing_the_doctor_of_an_unpaid_booking_moves_the_debt(): void
+    public function test_changing_the_doctor_of_a_written_off_booking_moves_the_debt(): void
     {
         $booking = $this->book();
-        $debt = $this->doctor->fresh()->debtIncurredFor($booking->id);
+        $this->pay($booking, 0);
+        $debt = $this->periodDebt($this->doctor);
+        $this->assertGreaterThan(0, $debt);
 
-        $booking = $this->edit($booking, ['doctor_id' => $this->otherDoctor->id]);
+        $this->edit($booking, ['doctor_id' => $this->otherDoctor->id, 'pay_status' => 'paid']);
 
-        $this->assertEquals(0, $this->doctor->fresh()->debtIncurredFor($booking->id));
-        $this->assertEquals($debt, $this->otherDoctor->fresh()->debtIncurredFor($booking->id));
+        $this->assertEquals(0, $this->periodDebt($this->doctor));
+        $this->assertEquals($debt, $this->periodDebt($this->otherDoctor));
     }
 
     public function test_saving_an_edited_booking_twice_posts_nothing_more(): void

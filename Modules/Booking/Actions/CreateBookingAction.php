@@ -8,11 +8,9 @@ use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
 use Modules\Booking\DTOs\BookingData;
-use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingService;
-use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Insurance\Models\InsuranceClaim;
@@ -33,7 +31,6 @@ class CreateBookingAction
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
-        private readonly SyncBookingDoctorDebtAction $syncBookingDoctorDebt,
     ) {}
 
     public function execute(BookingData $data, int $createdBy): Booking
@@ -111,11 +108,6 @@ class CreateBookingAction
             $this->syncBookingDoctorDues->execute($booking->fresh());
         }
 
-        // Business rule: when the patient pays nothing on a cash booking,
-        // the cost the booking assigns to the doctor becomes a
-        // debt owed by the doctor, settled out of their future dues.
-        $this->recordDoctorDebtIfUnpaid($booking);
-
         $this->activityLog->log(
             action: 'created',
             module: 'booking',
@@ -125,32 +117,5 @@ class CreateBookingAction
         );
 
         return $booking;
-    }
-
-    /**
-     * When a cash booking with a doctor is created with paid_amount = 0
-     * (patient paid nothing), the cost the booking assigns to the doctor
-     * (see DoctorClaimsService::debtForZeroPayment()) becomes a
-     * debt on the doctor, to be deducted from their future dues.
-     *
-     * Insurance/contract bookings (pay_method) are excluded: those are
-     * already settled through SyncDoctorEntitlementAction regardless of
-     * patient payment. An insurance-fee-type doctor (fee_type) on a CASH
-     * booking is treated exactly like a fixed-fee doctor — they earn and can
-     * owe cash-booking debt the same as any other doctor; see
-     * DoctorClaimsService::computeShareForPayment().
-     */
-    private function recordDoctorDebtIfUnpaid(Booking $booking): void
-    {
-        if ((float) $booking->paid_amount > 0
-            || $booking->pay_method !== PayMethod::Cash
-            || ! $booking->doctor_id) {
-            return;
-        }
-
-        // Department-specific rule, shared with the pay screen so a booking
-        // closed out at creation and the same booking closed out from
-        // PayBookingController::writeOffAsDoctorDebt() can never disagree.
-        $this->syncBookingDoctorDebt->execute($booking);
     }
 }
