@@ -3,6 +3,8 @@
 namespace Modules\Doctor\Services;
 
 use App\Enums\EyeSide;
+use Closure;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Models\Doctor;
@@ -14,12 +16,92 @@ use Modules\Doctor\Models\Doctor;
 class DoctorShareLookup
 {
     /**
+     * Rows preloaded by batch() for the duration of one claims calculation —
+     * null outside a batch, so every lookup then reads live from the database.
+     *
+     * @var array{supplies: array<string, float>, bookingIds: array<string, int>, services: Collection<string, object>, doctorIds: array<string, int>, doctorFees: array<string, array<string, float>>}|null
+     */
+    private ?array $batch = null;
+
+    /**
+     * Run $callback with the supplies, services and per-doctor service fees of
+     * the given bookings loaded in a handful of queries instead of several per
+     * booking. Lookups for anything not preloaded still fall through to the
+     * database, so results are identical with or without the batch.
+     *
+     * @template TResult
+     *
+     * @param  iterable<int, object>  $bookings  bookings table rows or models (id, service_id)
+     * @param  iterable<int, string>  $doctorIds
+     * @param  Closure(): TResult  $callback
+     * @return TResult
+     */
+    public function batch(iterable $bookings, iterable $doctorIds, Closure $callback): mixed
+    {
+        if ($this->batch !== null) {
+            return $callback();
+        }
+
+        $bookings = collect($bookings);
+        $bookingIds = $bookings->pluck('id')->filter()->unique()->values();
+        $serviceIds = $bookings->pluck('service_id')->filter()->unique()->values();
+        $doctorIds = collect($doctorIds)->filter()->unique()->values();
+
+        $supplies = [];
+        foreach ($bookingIds->chunk(500) as $chunk) {
+            DB::table('surgeries')
+                ->whereIn('booking_id', $chunk->all())
+                ->get(['booking_id', 'supply_total'])
+                ->each(function (object $row) use (&$supplies): void {
+                    $supplies[$row->booking_id] ??= (float) ($row->supply_total ?? 0.0);
+                });
+        }
+
+        $services = collect();
+        foreach ($serviceIds->chunk(500) as $chunk) {
+            $services = $services->merge(DB::table('services')
+                ->whereIn('id', $chunk->all())
+                ->get(['id', 'dev_treasury_fee', 'default_dr_fee', 'center_type', 'center_val', 'one_eye_price', 'both_eyes_price'])
+                ->keyBy('id'));
+        }
+
+        $doctorFees = [];
+        if ($doctorIds->isNotEmpty() && $serviceIds->isNotEmpty()) {
+            DB::table('doctor_service')
+                ->whereIn('doctor_id', $doctorIds->all())
+                ->whereIn('service_id', $serviceIds->all())
+                ->get(['doctor_id', 'service_id', 'fee'])
+                ->each(function (object $row) use (&$doctorFees): void {
+                    $doctorFees[$row->doctor_id][$row->service_id] ??= (float) $row->fee;
+                });
+        }
+
+        $this->batch = [
+            'supplies' => $supplies,
+            'bookingIds' => $bookingIds->flip()->all(),
+            'services' => $services,
+            'doctorIds' => $doctorIds->flip()->all(),
+            'doctorFees' => $doctorFees,
+        ];
+
+        try {
+            return $callback();
+        } finally {
+            $this->batch = null;
+        }
+    }
+
+    /**
      * Supplies actually consumed on this case. Both individually-picked items
      * and بنود (SupplyBundle) are merged into supply_total by
      * SurgeryService::recordSupplies(), so this single figure covers both.
      */
     public function supplyTotal(string $bookingId): float
     {
+        if ($this->batch !== null && isset($this->batch['bookingIds'][$bookingId])) {
+            return $this->batch['supplies'][$bookingId] ?? 0.0;
+        }
+
         return (float) (DB::table('surgeries')
             ->where('booking_id', $bookingId)
             ->value('supply_total') ?? 0.0);
@@ -30,6 +112,10 @@ class DoctorShareLookup
     {
         if ($serviceId === null) {
             return 0.0;
+        }
+
+        if ($service = $this->batchedService($serviceId)) {
+            return (float) ($service->dev_treasury_fee ?? 0);
         }
 
         return (float) (Service::whereKey($serviceId)->value('dev_treasury_fee') ?? 0);
@@ -61,7 +147,7 @@ class DoctorShareLookup
             return null;
         }
 
-        $service = DB::table('services')->where('id', $serviceId)
+        $service = $this->batchedService($serviceId) ?? DB::table('services')->where('id', $serviceId)
             ->first(['center_type', 'center_val', 'one_eye_price', 'both_eyes_price']);
 
         if (! $service) {
@@ -96,12 +182,26 @@ class DoctorShareLookup
             return 0.0;
         }
 
-        $pivotFee = $doctor->feeForService($serviceId);
+        $service = $this->batchedService($serviceId);
+
+        $pivotFee = $service !== null && isset($this->batch['doctorIds'][$doctor->id])
+            ? ($this->batch['doctorFees'][$doctor->id][$serviceId] ?? null)
+            : $doctor->feeForService($serviceId);
 
         if ($pivotFee !== null) {
             return $pivotFee;
         }
 
+        if ($service !== null) {
+            return (float) ($service->default_dr_fee ?? 0);
+        }
+
         return (float) (Service::whereKey($serviceId)->value('default_dr_fee') ?? 0);
+    }
+
+    /** The service row preloaded by batch(), when one is running and covers it. */
+    private function batchedService(string $serviceId): ?object
+    {
+        return $this->batch['services'][$serviceId] ?? null;
     }
 }

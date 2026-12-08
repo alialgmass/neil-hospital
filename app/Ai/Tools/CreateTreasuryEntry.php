@@ -2,6 +2,8 @@
 
 namespace App\Ai\Tools;
 
+use App\Ai\Tools\Concerns\AuthorizesTool;
+use App\Ai\Tools\Contracts\RequiresPermission;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Concerns\InteractsWithApprovals;
 use Laravel\Ai\Contracts\Approvable;
@@ -12,13 +14,18 @@ use Modules\Accounting\Services\TreasuryService;
 use Stringable;
 use Throwable;
 
-class CreateTreasuryEntry implements Approvable, Tool
+class CreateTreasuryEntry implements Approvable, RequiresPermission, Tool
 {
-    use InteractsWithApprovals;
+    use AuthorizesTool, InteractsWithApprovals;
 
     public function __construct()
     {
         $this->requireApproval('تسجيل حركة في الخزينة يتطلب موافقة المستخدم.');
+    }
+
+    public function permissions(): array
+    {
+        return ['treasury.write'];
     }
 
     public function description(): Stringable|string
@@ -28,6 +35,10 @@ class CreateTreasuryEntry implements Approvable, Tool
 
     public function handle(Request $request): Stringable|string
     {
+        if ($denied = $this->denied()) {
+            return $denied;
+        }
+
         $data = $request->validate([
             'type' => ['required', 'string', 'in:'.implode(',', array_map(fn (TreasuryType $t) => $t->value, TreasuryType::cases()))],
             'description' => ['required', 'string', 'max:255'],
@@ -49,7 +60,7 @@ class CreateTreasuryEntry implements Approvable, Tool
                 'account_id' => $data['account_id'] ?? null,
             ]);
         } catch (Throwable $e) {
-            return json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            return $this->failed($e);
         }
 
         return json_encode([

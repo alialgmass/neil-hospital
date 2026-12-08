@@ -111,8 +111,10 @@ enum SystemModule: string
      */
     public static function statuses(): array
     {
+        $enabled = self::enabledMap();
+
         return collect(self::cases())
-            ->mapWithKeys(fn (self $module) => [$module->value => $module->isEnabled()])
+            ->mapWithKeys(fn (self $module) => [$module->value => $enabled[$module->value]])
             ->all();
     }
 
@@ -125,10 +127,29 @@ enum SystemModule: string
      */
     public static function enabledDeptValues(): array
     {
+        $enabled = self::enabledMap();
+
         return collect(self::cases())
-            ->filter(fn (self $module) => $module->deptValue() !== null && $module->isEnabled())
+            ->filter(fn (self $module) => $module->deptValue() !== null && $enabled[$module->value])
             ->map(fn (self $module) => $module->deptValue())
             ->values()
+            ->all();
+    }
+
+    /**
+     * Every module's enabled flag, read in one query instead of one per
+     * module — same default as isEnabled() (a missing row means enabled).
+     *
+     * @return array<string, bool>
+     */
+    private static function enabledMap(): array
+    {
+        $values = Setting::query()
+            ->whereIn('key', array_map(fn (self $module) => $module->settingKey(), self::cases()))
+            ->pluck('value', 'key');
+
+        return collect(self::cases())
+            ->mapWithKeys(fn (self $module) => [$module->value => ($values[$module->settingKey()] ?? 'true') !== 'false'])
             ->all();
     }
 }

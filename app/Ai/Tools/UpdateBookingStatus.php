@@ -2,6 +2,8 @@
 
 namespace App\Ai\Tools;
 
+use App\Ai\Tools\Concerns\AuthorizesTool;
+use App\Ai\Tools\Contracts\RequiresPermission;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Concerns\InteractsWithApprovals;
 use Laravel\Ai\Contracts\Approvable;
@@ -13,13 +15,18 @@ use Modules\Booking\States\BookingStatus;
 use Stringable;
 use Throwable;
 
-class UpdateBookingStatus implements Approvable, Tool
+class UpdateBookingStatus implements Approvable, RequiresPermission, Tool
 {
-    use InteractsWithApprovals;
+    use AuthorizesTool, InteractsWithApprovals;
 
     public function __construct()
     {
         $this->requireApproval('تغيير حالة حجز يتطلب موافقة المستخدم.');
+    }
+
+    public function permissions(): array
+    {
+        return ['booking.edit'];
     }
 
     public function description(): Stringable|string
@@ -29,6 +36,10 @@ class UpdateBookingStatus implements Approvable, Tool
 
     public function handle(Request $request): Stringable|string
     {
+        if ($denied = $this->denied()) {
+            return $denied;
+        }
+
         $statuses = BookingStatus::visibleStatusNames();
 
         $data = $request->validate([
@@ -57,7 +68,7 @@ class UpdateBookingStatus implements Approvable, Tool
                 $data['cancel_reason'] ?? null,
             );
         } catch (Throwable $e) {
-            return json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            return $this->failed($e);
         }
 
         $label = collect(BookingStatus::options())

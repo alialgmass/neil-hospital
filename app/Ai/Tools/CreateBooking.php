@@ -2,6 +2,8 @@
 
 namespace App\Ai\Tools;
 
+use App\Ai\Tools\Concerns\AuthorizesTool;
+use App\Ai\Tools\Contracts\RequiresPermission;
 use App\Enums\Department;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Concerns\InteractsWithApprovals;
@@ -13,25 +15,35 @@ use Modules\Booking\DTOs\BookingData;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Service;
+use Modules\Booking\Services\BookingPriceResolver;
 use Stringable;
 use Throwable;
 
-class CreateBooking implements Approvable, Tool
+class CreateBooking implements Approvable, RequiresPermission, Tool
 {
-    use InteractsWithApprovals;
+    use AuthorizesTool, InteractsWithApprovals;
 
     public function __construct()
     {
         $this->requireApproval('إنشاء حجز جديد يتطلب موافقة المستخدم.');
     }
 
+    public function permissions(): array
+    {
+        return ['booking.create'];
+    }
+
     public function description(): Stringable|string
     {
-        return 'Create a new patient booking. Requires user approval before it runs. Price is taken from the selected service when omitted.';
+        return 'Create a new patient booking. Requires user approval before it runs. The price comes from the service catalog or the insurer price list; a typed price is only kept for users allowed to edit prices.';
     }
 
     public function handle(Request $request): Stringable|string
     {
+        if ($denied = $this->denied()) {
+            return $denied;
+        }
+
         $data = $request->validate([
             'patient_name' => ['required', 'string', 'max:255'],
             'dept' => ['required', 'string', 'in:'.implode(',', array_map(fn (Department $d) => $d->value, Department::cases()))],
@@ -52,7 +64,15 @@ class CreateBooking implements Approvable, Tool
 
         $service = filled($data['service_id'] ?? null) ? Service::find($data['service_id']) : null;
 
-        $price = (float) ($data['price'] ?? $service?->price ?? 0);
+        // Priced like the booking form: catalog / insurer price list, and a
+        // typed price only for users allowed to edit prices.
+        $price = (float) (app(BookingPriceResolver::class)->resolve([
+            'dept' => $data['dept'],
+            'service_id' => $service?->id,
+            'pay_method' => $data['pay_method'] ?? PayMethod::Cash->value,
+            'ins_company_id' => $data['ins_company_id'] ?? null,
+            'price' => $data['price'] ?? null,
+        ], $this->userCan('booking.edit_prices'))['price'] ?? 0);
         $discount = (float) ($data['discount'] ?? 0);
         $insAmount = (float) ($data['ins_amount'] ?? 0);
         $paidAmount = (float) ($data['paid_amount'] ?? 0);
@@ -85,7 +105,7 @@ class CreateBooking implements Approvable, Tool
                 'visit_note' => $data['visit_note'] ?? null,
             ]), (int) (auth()->id() ?? 0));
         } catch (Throwable $e) {
-            return json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            return $this->failed($e);
         }
 
         return json_encode([

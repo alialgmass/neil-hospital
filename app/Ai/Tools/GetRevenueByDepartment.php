@@ -2,6 +2,8 @@
 
 namespace App\Ai\Tools;
 
+use App\Ai\Tools\Concerns\AuthorizesTool;
+use App\Ai\Tools\Contracts\RequiresPermission;
 use App\Enums\Department;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Tool;
@@ -9,8 +11,15 @@ use Laravel\Ai\Tools\Request;
 use Modules\Reporting\Services\DashboardService;
 use Stringable;
 
-class GetRevenueByDepartment implements Tool
+class GetRevenueByDepartment implements RequiresPermission, Tool
 {
+    use AuthorizesTool;
+
+    public function permissions(): array
+    {
+        return ['reports.financial'];
+    }
+
     public function description(): Stringable|string
     {
         return 'Return revenue and case counts grouped by hospital department for an optional date range. Defaults to the current month.';
@@ -18,6 +27,10 @@ class GetRevenueByDepartment implements Tool
 
     public function handle(Request $request): Stringable|string
     {
+        if ($denied = $this->denied()) {
+            return $denied;
+        }
+
         $data = $request->validate([
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],

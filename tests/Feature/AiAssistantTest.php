@@ -11,6 +11,7 @@ use App\Ai\Tools\UpdateBookingStatus;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Ai\Approvals\PendingApproval;
 use Laravel\Ai\Contracts\Approvable;
@@ -43,7 +44,7 @@ class AiAssistantTest extends TestCase
         $user = $this->userWithPermissions(['assistant.use']);
 
         $this->actingAs($user)
-            ->postJson(route('assistant.chat'), ['messages' => []])
+            ->postJson(route('assistant.chat'), $this->chatPayload('مرحبا'))
             ->assertStatus(422)
             ->assertJsonPath(
                 'message',
@@ -152,9 +153,14 @@ class AiAssistantTest extends TestCase
 
     public function test_agent_exposes_read_and_write_tools(): void
     {
+        $this->actingAs($this->userWithPermissions([
+            'reports.financial', 'reports.clinical', 'booking.view', 'booking.create', 'booking.edit',
+            'treasury.view', 'treasury.write', 'inventory.view', 'hr.view', 'drpayments.view', 'drpayments.write',
+        ]));
+
         $tools = (new HospitalAssistant)->tools();
 
-        $this->assertCount(12, $tools);
+        $this->assertCount(count(HospitalAssistant::allTools()), $tools);
         $this->assertTrue(collect($tools)->contains(fn ($tool) => $tool instanceof ListOptions));
         $this->assertTrue(collect($tools)->contains(fn ($tool) => $tool instanceof AskUserChoice));
     }
@@ -201,15 +207,7 @@ class AiAssistantTest extends TestCase
 
         $user = $this->userWithPermissions(['assistant.use']);
 
-        $response = $this->actingAs($user)->postJson(route('assistant.chat'), [
-            'messages' => [
-                [
-                    'id' => 'msg-1',
-                    'role' => 'user',
-                    'parts' => [['type' => 'text', 'text' => 'احجز مريض']],
-                ],
-            ],
-        ]);
+        $response = $this->actingAs($user)->postJson(route('assistant.chat'), $this->chatPayload('احجز مريض'));
 
         $response->assertOk();
 
@@ -218,6 +216,23 @@ class AiAssistantTest extends TestCase
         $this->assertStringContainsString('AskUserChoice', $content);
         $this->assertStringContainsString('tool-approval-request', $content);
         $this->assertStringContainsString('clinic', $content);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function chatPayload(string $text): array
+    {
+        return [
+            'id' => (string) Str::uuid7(),
+            'messages' => [
+                [
+                    'id' => 'msg-1',
+                    'role' => 'user',
+                    'parts' => [['type' => 'text', 'text' => $text]],
+                ],
+            ],
+        ];
     }
 
     /**

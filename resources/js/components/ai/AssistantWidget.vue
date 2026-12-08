@@ -5,8 +5,26 @@ import {
     DefaultChatTransport,
     lastAssistantMessageIsCompleteWithApprovalResponses,
 } from 'ai';
-import { Bot, Check, Send, Sparkles, X } from 'lucide-vue-next';
-import { computed, nextTick, ref, watch } from 'vue';
+import type { UIMessage } from 'ai';
+import {
+    Bot,
+    Check,
+    History,
+    Plus,
+    Send,
+    Sparkles,
+    Square,
+    Trash2,
+    X,
+} from 'lucide-vue-next';
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
+import { renderMarkdown } from '@/composables/useMarkdown';
+import { chat as chatRoute } from '@/routes/assistant';
+import {
+    destroy as destroyConversation,
+    index as conversationsIndex,
+    show as showConversation,
+} from '@/routes/assistant/conversations';
 
 interface ToolApproval {
     id: string;
@@ -32,6 +50,7 @@ interface ChatPart {
     text?: string;
     state?: string;
     errorText?: string;
+    toolCallId?: string;
     approval?: ToolApproval;
     input?: ChoiceInput;
 }
@@ -41,6 +60,14 @@ interface ChatMessage {
     role: string;
     parts: ChatPart[];
 }
+
+interface ConversationSummary {
+    id: string;
+    title: string;
+    updated_at: string | null;
+}
+
+const STORAGE_KEY = 'hospital-assistant:conversation';
 
 const page = usePage<{
     canUseAssistant?: boolean;
@@ -54,6 +81,11 @@ const canManageAiSettings = computed(
 const open = ref(false);
 const input = ref('');
 const scroller = ref<HTMLElement | null>(null);
+const showHistory = ref(false);
+const conversations = ref<ConversationSummary[]>([]);
+const loadingHistory = ref(false);
+const loadingConversation = ref(false);
+const stickToBottom = ref(true);
 
 const TOOL_LABELS: Record<string, string> = {
     GetDashboardStats: 'إحصائيات اليوم',
@@ -62,12 +94,19 @@ const TOOL_LABELS: Record<string, string> = {
     GetTreasuryBalance: 'رصيد الخزينة',
     GetTodayQueue: 'قائمة الانتظار',
     GetLowStock: 'نواقص المخزون',
+    SearchPatients: 'بحث عن مريض',
+    GetPatientHistory: 'سجل المريض',
+    SearchBookings: 'بحث في الحجوزات',
+    GetBookingDetails: 'تفاصيل حجز',
+    GetDoctorDues: 'مستحقات طبيب',
+    GetDoctorsDuesSummary: 'مستحقات الأطباء',
     ListOptions: 'قائمة الخيارات',
     AskUserChoice: 'اختيار من قائمة',
     RunReport: 'تشغيل تقرير',
     UpdateBookingStatus: 'تغيير حالة حجز',
     CreateBooking: 'إنشاء حجز',
     CreateTreasuryEntry: 'تسجيل حركة خزينة',
+    RecordDoctorPayment: 'صرف مستحقات طبيب',
 };
 
 function csrfToken(): string {
@@ -76,16 +115,43 @@ function csrfToken(): string {
     return match ? decodeURIComponent(match[1]) : '';
 }
 
-const chat = useChat({
-    transport: new DefaultChatTransport({
-        api: '/assistant/chat',
-        headers: () => ({
-            'X-XSRF-TOKEN': csrfToken(),
-            'X-Requested-With': 'XMLHttpRequest',
-        }),
-    }),
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+function requestHeaders(): Record<string, string> {
+    return {
+        Accept: 'application/json',
+        'X-XSRF-TOKEN': csrfToken(),
+        'X-Requested-With': 'XMLHttpRequest',
+    };
+}
+
+function newConversationId(): string {
+    return crypto.randomUUID();
+}
+
+/**
+ * The conversation the chat is bound to. Replacing it (new chat, or a past
+ * one loaded from the history list) rebuilds the useChat instance.
+ */
+const session = shallowRef<{ id: string; messages: UIMessage[] }>({
+    id: localStorage.getItem(STORAGE_KEY) ?? newConversationId(),
+    messages: [],
 });
+
+const transport = new DefaultChatTransport({
+    api: chatRoute.url(),
+    headers: requestHeaders,
+    // The server keeps the history: send only the newest message — the
+    // user's question, or the assistant message carrying approval decisions.
+    prepareSendMessagesRequest: ({ id, messages }) => ({
+        body: { id, messages: messages.slice(-1) },
+    }),
+});
+
+const chat = useChat(() => ({
+    id: session.value.id,
+    messages: session.value.messages,
+    transport,
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+}));
 
 const messages = computed(
     () => chat.messages.value as unknown as ChatMessage[],
@@ -94,53 +160,73 @@ const isBusy = computed(
     () =>
         chat.status.value === 'submitted' || chat.status.value === 'streaming',
 );
-const errorMessage = computed(() => {
-    const error = chat.error.value as
-        | { message?: string; responseBody?: string }
-        | undefined;
+const isWaitingForFirstToken = computed(
+    () => chat.status.value === 'submitted',
+);
 
-    if (!error) {
-        return null;
-    }
+const parsedError = computed<{ message: string; code: string | null } | null>(
+    () => {
+        const error = chat.error.value as
+            | { message?: string; responseBody?: string }
+            | undefined;
 
-    const raw = (error.responseBody ?? error.message ?? '').trim();
-
-    if (raw.startsWith('{')) {
-        try {
-            const parsed = JSON.parse(raw) as { message?: unknown };
-
-            if (typeof parsed.message === 'string' && parsed.message.trim()) {
-                return parsed.message.trim();
-            }
-        } catch {
-            // Fall back to the raw text below.
+        if (!error) {
+            return null;
         }
-    }
 
-    if (raw === '' || raw.startsWith('<')) {
-        return 'تعذّر إرسال الطلب. حاول مرة أخرى.';
-    }
+        const raw = (error.responseBody ?? error.message ?? '').trim();
 
-    return raw;
-});
+        if (raw.startsWith('{')) {
+            try {
+                const parsed = JSON.parse(raw) as {
+                    message?: unknown;
+                    code?: unknown;
+                };
+
+                if (
+                    typeof parsed.message === 'string' &&
+                    parsed.message.trim()
+                ) {
+                    return {
+                        message: parsed.message.trim(),
+                        code:
+                            typeof parsed.code === 'string'
+                                ? parsed.code
+                                : null,
+                    };
+                }
+            } catch {
+                // Fall back to the raw text below.
+            }
+        }
+
+        if (raw === '' || raw.startsWith('<')) {
+            return { message: 'تعذّر إرسال الطلب. حاول مرة أخرى.', code: null };
+        }
+
+        return { message: raw, code: null };
+    },
+);
+const errorMessage = computed(() => parsedError.value?.message ?? null);
 const isProviderMissing = computed(
-    () => errorMessage.value?.includes('مزوّد ذكاء اصطناعي') === true,
+    () => parsedError.value?.code === 'provider_missing',
 );
 
 const activeChoice = computed(() => {
-    for (const message of messages.value) {
-        for (const part of message.parts) {
-            if (
-                toolName(part.type) === 'AskUserChoice' &&
-                part.state === 'approval-requested' &&
-                part.approval?.id
-            ) {
-                return { message, part };
-            }
-        }
+    const last = messages.value[messages.value.length - 1];
+
+    if (!last || last.role !== 'assistant') {
+        return null;
     }
 
-    return null;
+    const part = last.parts.find(
+        (candidate) =>
+            toolName(candidate.type) === 'AskUserChoice' &&
+            candidate.state === 'approval-requested' &&
+            candidate.approval?.id,
+    );
+
+    return part ? { message: last, part } : null;
 });
 
 const choiceOptions = computed(
@@ -161,6 +247,12 @@ watch(
     },
 );
 
+watch(
+    () => session.value.id,
+    (id) => localStorage.setItem(STORAGE_KEY, id),
+    { immediate: true },
+);
+
 function send() {
     const text = input.value.trim();
 
@@ -168,8 +260,112 @@ function send() {
         return;
     }
 
+    stickToBottom.value = true;
     chat.sendMessage({ text });
     input.value = '';
+}
+
+function stop(): void {
+    chat.stop();
+}
+
+function startNewConversation(): void {
+    if (isBusy.value) {
+        chat.stop();
+    }
+
+    showHistory.value = false;
+    input.value = '';
+    session.value = { id: newConversationId(), messages: [] };
+}
+
+async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const response = await fetch(url, {
+        credentials: 'same-origin',
+        ...init,
+        headers: { ...requestHeaders(), ...(init.headers ?? {}) },
+    });
+
+    if (!response.ok) {
+        throw new Error(String(response.status));
+    }
+
+    return (await response.json()) as T;
+}
+
+async function loadConversation(id: string): Promise<void> {
+    loadingConversation.value = true;
+
+    try {
+        const data = await fetchJson<{ id: string; messages: UIMessage[] }>(
+            showConversation.url(id),
+        );
+
+        session.value = { id: data.id, messages: data.messages };
+        showHistory.value = false;
+        stickToBottom.value = true;
+    } catch {
+        // A conversation that no longer exists (deleted, or another user's
+        // UUID left in storage) just starts fresh.
+        if (session.value.id === id) {
+            session.value = { id: newConversationId(), messages: [] };
+        }
+    } finally {
+        loadingConversation.value = false;
+    }
+}
+
+async function toggleHistory(): Promise<void> {
+    showHistory.value = !showHistory.value;
+
+    if (!showHistory.value) {
+        return;
+    }
+
+    loadingHistory.value = true;
+
+    try {
+        const data = await fetchJson<{
+            conversations: ConversationSummary[];
+        }>(conversationsIndex.url());
+        conversations.value = data.conversations;
+    } catch {
+        conversations.value = [];
+    } finally {
+        loadingHistory.value = false;
+    }
+}
+
+async function removeConversation(conversation: ConversationSummary) {
+    if (!confirm(`حذف المحادثة "${conversation.title}"؟`)) {
+        return;
+    }
+
+    try {
+        await fetchJson(destroyConversation.url(conversation.id), {
+            method: 'DELETE',
+        });
+    } catch {
+        return;
+    }
+
+    conversations.value = conversations.value.filter(
+        (item) => item.id !== conversation.id,
+    );
+
+    if (conversation.id === session.value.id) {
+        startNewConversation();
+        showHistory.value = true;
+    }
+}
+
+function formatWhen(value: string | null): string {
+    return value
+        ? new Date(value).toLocaleString('ar-EG', {
+              dateStyle: 'short',
+              timeStyle: 'short',
+          })
+        : '';
 }
 
 function toolName(type: string): string {
@@ -180,6 +376,10 @@ function toolLabel(part: ChatPart): string {
     const name = toolName(part.type);
 
     return TOOL_LABELS[name] ?? name;
+}
+
+function partKey(part: ChatPart, index: number): string {
+    return part.toolCallId ?? `${part.type}-${index}`;
 }
 
 function toolStatus(part: ChatPart): string {
@@ -325,16 +525,51 @@ function approve(part: ChatPart, approved: boolean) {
     chat.addToolApprovalResponse({ id: part.approval.id, approved });
 }
 
-watch(
-    () => [messages.value.length, open.value],
-    async () => {
-        await nextTick();
+function onScroll(): void {
+    const element = scroller.value;
 
-        if (scroller.value) {
-            scroller.value.scrollTop = scroller.value.scrollHeight;
-        }
-    },
-);
+    if (element) {
+        stickToBottom.value =
+            element.scrollHeight - element.scrollTop - element.clientHeight <
+            48;
+    }
+}
+
+// Follow the reply while it streams in — unless the user scrolled up to read.
+const streamSignature = computed(() => {
+    const last = messages.value[messages.value.length - 1];
+
+    return `${messages.value.length}:${last?.parts.length ?? 0}:${
+        last?.parts.reduce(
+            (size, part) => size + (part.text?.length ?? 0),
+            0,
+        ) ?? 0
+    }:${open.value}:${showHistory.value}`;
+});
+
+watch(streamSignature, async () => {
+    if (!stickToBottom.value) {
+        return;
+    }
+
+    await nextTick();
+
+    if (scroller.value) {
+        scroller.value.scrollTop = scroller.value.scrollHeight;
+    }
+});
+
+watch(open, (isOpen) => {
+    if (isOpen) {
+        stickToBottom.value = true;
+    }
+});
+
+onMounted(() => {
+    if (canUseAssistant.value && localStorage.getItem(STORAGE_KEY)) {
+        void loadConversation(session.value.id);
+    }
+});
 </script>
 
 <template>
@@ -353,28 +588,101 @@ watch(
                         <div>
                             <p class="assistant-name">المساعد الذكي</p>
                             <p class="assistant-sub">
-                                اسأل عن الحجوزات والإيرادات والتقارير
+                                بحث، مستحقات الأطباء، تقارير وأكثر
                             </p>
                         </div>
                     </div>
-                    <button
-                        type="button"
-                        class="assistant-close"
-                        title="إغلاق"
-                        @click="open = false"
-                    >
-                        <X class="h-4 w-4" />
-                    </button>
+                    <div class="assistant-header-actions">
+                        <button
+                            type="button"
+                            class="assistant-close"
+                            :class="{ 'is-active': showHistory }"
+                            title="المحادثات السابقة"
+                            @click="toggleHistory"
+                        >
+                            <History class="h-4 w-4" />
+                        </button>
+                        <button
+                            type="button"
+                            class="assistant-close"
+                            title="محادثة جديدة"
+                            @click="startNewConversation"
+                        >
+                            <Plus class="h-4 w-4" />
+                        </button>
+                        <button
+                            type="button"
+                            class="assistant-close"
+                            title="إغلاق"
+                            @click="open = false"
+                        >
+                            <X class="h-4 w-4" />
+                        </button>
+                    </div>
                 </header>
 
-                <div ref="scroller" class="assistant-body">
-                    <div v-if="messages.length === 0" class="assistant-empty">
+                <div v-if="showHistory" class="assistant-body">
+                    <p class="assistant-history-title">المحادثات السابقة</p>
+                    <p v-if="loadingHistory" class="assistant-typing">
+                        جارٍ التحميل…
+                    </p>
+                    <p
+                        v-else-if="conversations.length === 0"
+                        class="assistant-history-empty"
+                    >
+                        لا توجد محادثات سابقة.
+                    </p>
+                    <div
+                        v-for="conversation in conversations"
+                        :key="conversation.id"
+                        class="assistant-history-row"
+                        :class="{
+                            'is-current': conversation.id === session.id,
+                        }"
+                    >
+                        <button
+                            type="button"
+                            class="assistant-history-open"
+                            :disabled="loadingConversation"
+                            @click="loadConversation(conversation.id)"
+                        >
+                            <span class="assistant-history-name">{{
+                                conversation.title
+                            }}</span>
+                            <span class="assistant-history-date">{{
+                                formatWhen(conversation.updated_at)
+                            }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="assistant-history-delete"
+                            title="حذف"
+                            @click="removeConversation(conversation)"
+                        >
+                            <Trash2 class="h-3.5 w-3.5" />
+                        </button>
+                    </div>
+                </div>
+
+                <div
+                    v-else
+                    ref="scroller"
+                    class="assistant-body"
+                    @scroll.passive="onScroll"
+                >
+                    <div
+                        v-if="messages.length === 0 && !loadingConversation"
+                        class="assistant-empty"
+                    >
                         <Bot class="h-8 w-8" />
                         <p>
-                            مرحبًا! اسألني عن إحصائيات اليوم، إيرادات الأقسام،
-                            رصيد الخزينة، أو اطلب تقريرًا.
+                            مرحبًا! اسألني عن مريض أو حجز، مستحقات طبيب، إيرادات
+                            الأقسام، رصيد الخزينة، أو اطلب تقريرًا.
                         </p>
                     </div>
+                    <p v-if="loadingConversation" class="assistant-typing">
+                        جارٍ تحميل المحادثة…
+                    </p>
 
                     <div
                         v-for="message in messages"
@@ -388,14 +696,23 @@ watch(
                     >
                         <template
                             v-for="(part, index) in message.parts"
-                            :key="index"
+                            :key="partKey(part, index)"
                         >
-                            <p
-                                v-if="part.type === 'text' && part.text"
-                                class="assistant-text"
-                            >
-                                {{ part.text }}
-                            </p>
+                            <template v-if="part.type === 'text' && part.text">
+                                <p
+                                    v-if="message.role === 'user'"
+                                    class="assistant-text"
+                                >
+                                    {{ part.text }}
+                                </p>
+                                <!-- eslint-disable vue/no-v-html -- renderMarkdown escapes the text before adding its own tags -->
+                                <div
+                                    v-else
+                                    class="assistant-md"
+                                    v-html="renderMarkdown(part.text)"
+                                ></div>
+                                <!-- eslint-enable vue/no-v-html -->
+                            </template>
 
                             <div
                                 v-else-if="part.type.startsWith('tool-')"
@@ -481,7 +798,9 @@ watch(
                         </template>
                     </div>
 
-                    <p v-if="isBusy" class="assistant-typing">يكتب…</p>
+                    <p v-if="isWaitingForFirstToken" class="assistant-typing">
+                        يفكر…
+                    </p>
                     <div
                         v-if="errorMessage"
                         class="assistant-error"
@@ -503,17 +822,24 @@ watch(
                         v-model="input"
                         class="assistant-input"
                         rows="1"
+                        maxlength="4000"
                         placeholder="اكتب سؤالك…"
                         @keydown.enter.exact.prevent="send"
                     ></textarea>
                     <button
+                        v-if="isBusy"
+                        type="button"
+                        class="assistant-send assistant-stop"
+                        title="إيقاف"
+                        @click="stop"
+                    >
+                        <Square class="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                        v-else
                         type="submit"
                         class="assistant-send"
-                        :disabled="
-                            isBusy ||
-                            activeChoice !== null ||
-                            input.trim() === ''
-                        "
+                        :disabled="activeChoice !== null || input.trim() === ''"
                     >
                         <Send class="h-4 w-4" />
                     </button>
@@ -756,6 +1082,127 @@ watch(
 }
 .assistant-text {
     white-space: pre-wrap;
+}
+.assistant-md {
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+}
+.assistant-md :deep(p) {
+    margin: 0 0 6px;
+}
+.assistant-md :deep(p:last-child) {
+    margin-bottom: 0;
+}
+.assistant-md :deep(.md-heading) {
+    font-weight: 700;
+    color: var(--color-hospital-primary, #0a4fa6);
+}
+.assistant-md :deep(ul),
+.assistant-md :deep(ol) {
+    margin: 2px 0 6px;
+    padding-inline-start: 18px;
+}
+.assistant-md :deep(ul) {
+    list-style: disc;
+}
+.assistant-md :deep(ol) {
+    list-style: decimal;
+}
+.assistant-md :deep(code) {
+    font-size: 11px;
+    background: var(--color-hospital-bg, #f3f6fa);
+    border-radius: 4px;
+    padding: 1px 4px;
+}
+.assistant-md :deep(.md-table) {
+    overflow-x: auto;
+    margin: 4px 0 8px;
+    border: 1px solid var(--color-hospital-border, #dde4ef);
+    border-radius: 8px;
+}
+.assistant-md :deep(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+}
+.assistant-md :deep(th),
+.assistant-md :deep(td) {
+    padding: 5px 8px;
+    text-align: start;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--color-hospital-border, #dde4ef);
+}
+.assistant-md :deep(th) {
+    background: var(--color-hospital-primary-pale, #e8f1fb);
+    font-weight: 700;
+}
+.assistant-md :deep(tr:last-child td) {
+    border-bottom: none;
+}
+.assistant-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.assistant-close.is-active {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 6px;
+}
+.assistant-stop {
+    background: #c0392b;
+}
+.assistant-history-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--color-hospital-text-2, #4a5878);
+    margin-bottom: 8px;
+}
+.assistant-history-empty {
+    font-size: 12px;
+    color: var(--color-hospital-text-3, #8a96ae);
+}
+.assistant-history-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    border: 1px solid var(--color-hospital-border, #dde4ef);
+    border-radius: 9px;
+    background: #fff;
+}
+.assistant-history-row.is-current {
+    border-color: var(--color-hospital-primary, #0a4fa6);
+}
+.assistant-history-open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px 10px;
+    text-align: start;
+}
+.assistant-history-name {
+    width: 100%;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-hospital-text, #0d1f3c);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.assistant-history-date {
+    font-size: 10px;
+    color: var(--color-hospital-text-3, #8a96ae);
+}
+.assistant-history-delete {
+    padding: 8px;
+    color: var(--color-hospital-text-3, #8a96ae);
+}
+.assistant-history-delete:hover {
+    color: #c0392b;
 }
 .assistant-tool {
     border-radius: 8px;

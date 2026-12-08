@@ -5,6 +5,7 @@ import { useCurrentUrl } from '@/composables/useCurrentUrl';
 import { toUrl } from '@/lib/utils';
 import { index as editAi } from '@/routes/ai';
 import { edit as editAppearance } from '@/routes/appearance';
+import { index as editMcp } from '@/routes/mcp';
 import { edit as editProfile } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
 interface SettingsNavItem {
@@ -13,7 +14,10 @@ interface SettingsNavItem {
     icon: string;
 }
 
-const page = usePage<{ canManageAiSettings?: boolean }>();
+const page = usePage<{
+    canManageAiSettings?: boolean;
+    canUseAssistant?: boolean;
+}>();
 
 const navItems = computed<SettingsNavItem[]>(() => {
     const items: SettingsNavItem[] = [
@@ -24,6 +28,10 @@ const navItems = computed<SettingsNavItem[]>(() => {
 
     if (page.props.canManageAiSettings) {
         items.push({ title: 'المساعد الذكي', href: editAi(), icon: '🤖' });
+    }
+
+    if (page.props.canUseAssistant) {
+        items.push({ title: 'الربط مع Claude', href: editMcp(), icon: '🔌' });
     }
 
     return items;

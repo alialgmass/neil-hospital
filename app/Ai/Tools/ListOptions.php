@@ -128,13 +128,11 @@ class ListOptions implements Tool
     {
         return Doctor::query()
             ->where('is_active', true)
+            ->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.$search.'%'))
             ->orderBy('name')
             ->get(['id', 'name', 'specialty', 'departments'])
             ->when($dept !== null, fn ($doctors) => $doctors->filter(
                 fn (Doctor $doctor): bool => $doctor->worksInDept($dept)
-            ))
-            ->when($search !== '', fn ($doctors) => $doctors->filter(
-                fn (Doctor $doctor): bool => mb_stripos($doctor->name, $search) !== false
             ))
             ->map(fn (Doctor $doctor): array => [
                 'value' => $doctor->id,

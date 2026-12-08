@@ -82,7 +82,7 @@ class ReportingService
 
         $doctors = Doctor::whereIn('id', $bookings->pluck('doctor_id')->unique())->get()->keyBy('id');
 
-        $rows = $bookings->groupBy('doctor_id')
+        $rows = $this->doctorClaimsService->batch($bookings, $bookings->pluck('doctor_id'), fn () => $bookings->groupBy('doctor_id')
             ->map(function ($doctorBookings, $doctorId) use ($doctors) {
                 $doctor = $doctors->get($doctorId);
                 if (! $doctor) {
@@ -126,7 +126,7 @@ class ReportingService
                 ];
             })
             ->filter()
-            ->keyBy('doctor_id');
+            ->keyBy('doctor_id'));
 
         // Delegated/anesthesia dues: earned by a doctor who isn't
         // bookings.doctor_id, so they never appear in the groupBy above.
@@ -147,8 +147,10 @@ class ReportingService
             ->get()
             ->groupBy('doctor_id');
 
+        $delegateDoctors = Doctor::whereIn('id', $delegationRows->keys())->get()->keyBy('id');
+
         foreach ($delegationRows as $delegateDoctorId => $lines) {
-            $doctor = Doctor::find($delegateDoctorId);
+            $doctor = $delegateDoctors->get($delegateDoctorId);
 
             if (! $doctor) {
                 continue;

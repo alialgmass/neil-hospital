@@ -2,6 +2,7 @@
 
 namespace Modules\Reporting\Services;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Admin\Enums\SystemModule;
@@ -83,9 +84,9 @@ class DashboardService
             ->count();
     }
 
-    public function todayQueue(): Collection
+    public function todayQueue(int $limit = 20): Collection
     {
-        return DB::table('bookings')
+        return $this->todayQueueQuery()
             ->leftJoin('doctors', 'bookings.doctor_id', '=', 'doctors.id')
             ->select(
                 'bookings.id',
@@ -97,12 +98,23 @@ class DashboardService
                 'bookings.visit_time as time',
                 'doctors.name as doctor_name',
             )
+            ->orderBy('bookings.visit_time')
+            ->limit($limit)
+            ->get();
+    }
+
+    /** Size of today's whole active queue — not capped like todayQueue(). */
+    public function todayQueueCount(): int
+    {
+        return $this->todayQueueQuery()->count();
+    }
+
+    private function todayQueueQuery(): Builder
+    {
+        return DB::table('bookings')
             ->whereDate('bookings.visit_date', today())
             ->whereIn('bookings.status', ['confirmed', 'waiting', 'in_progress'])
-            ->whereIn('bookings.dept', SystemModule::enabledDeptValues())
-            ->orderBy('bookings.visit_time')
-            ->limit(20)
-            ->get();
+            ->whereIn('bookings.dept', SystemModule::enabledDeptValues());
     }
 
     public function getIncomeStats(string $from, string $to): array

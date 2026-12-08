@@ -2,14 +2,23 @@
 
 namespace App\Ai\Tools;
 
+use App\Ai\Tools\Concerns\AuthorizesTool;
+use App\Ai\Tools\Contracts\RequiresPermission;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
 use Modules\Reporting\Services\DashboardService;
 use Stringable;
 
-class GetTreasuryBalance implements Tool
+class GetTreasuryBalance implements RequiresPermission, Tool
 {
+    use AuthorizesTool;
+
+    public function permissions(): array
+    {
+        return ['treasury.view'];
+    }
+
     public function description(): Stringable|string
     {
         return 'Return total treasury inflow, outflow and current balance for an optional date range.';
@@ -17,6 +26,10 @@ class GetTreasuryBalance implements Tool
 
     public function handle(Request $request): Stringable|string
     {
+        if ($denied = $this->denied()) {
+            return $denied;
+        }
+
         $data = $request->validate([
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],

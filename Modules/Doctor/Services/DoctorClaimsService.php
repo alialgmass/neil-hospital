@@ -5,6 +5,8 @@ namespace Modules\Doctor\Services;
 use App\Enums\Department;
 use App\Enums\EyeSide;
 use BackedEnum;
+use Closure;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
@@ -19,6 +21,13 @@ use Modules\Insurance\States\PaidState;
 
 class DoctorClaimsService
 {
+    /**
+     * Per-booking rows preloaded by batch() — null outside a batch.
+     *
+     * @var array{bookingIds: array<string, int>, delegations: array<string, list<object>>, surgeries: array<string, object>, paidClaims: array<string, int>}|null
+     */
+    private ?array $batch = null;
+
     public function __construct(
         private readonly DoctorShareStrategyResolver $shareStrategies,
         private readonly DoctorShareLookup $shareLookup,
@@ -49,6 +58,98 @@ class DoctorClaimsService
             ->whereIn('status', ['pending', 'settled'])
             ->pluck('amount', 'booking_id');
 
+        return $this->batch($bookings, [$doctorId], fn (): array => $this->buildClaims(
+            $doctor, $from, $to, $bookings, $entitlements,
+        ));
+    }
+
+    /**
+     * Run $callback with the delegations, surgeries, settled lab claims and
+     * share-lookup rows of the given bookings preloaded, so the per-booking
+     * share calculation inside it costs no extra queries. Results are
+     * identical to the unbatched path.
+     *
+     * @template TResult
+     *
+     * @param  iterable<int, object>  $bookings
+     * @param  iterable<int, string|null>  $doctorIds
+     * @param  Closure(): TResult  $callback
+     * @return TResult
+     */
+    public function batch(iterable $bookings, iterable $doctorIds, Closure $callback): mixed
+    {
+        if ($this->batch !== null) {
+            return $callback();
+        }
+
+        $bookings = collect($bookings);
+        $bookingIds = $bookings->pluck('id')->filter()->unique()->values();
+
+        $delegations = [];
+        $surgeries = [];
+        $paidClaims = [];
+
+        foreach ($bookingIds->chunk(500) as $chunk) {
+            DB::table('booking_doctor_delegations')
+                ->leftJoin('doctors', 'doctors.id', '=', 'booking_doctor_delegations.doctor_id')
+                ->whereIn('booking_doctor_delegations.booking_id', $chunk->all())
+                ->where('booking_doctor_delegations.status', '!=', DelegationStatus::Void->value)
+                ->orderBy('booking_doctor_delegations.id')
+                ->get([
+                    'booking_doctor_delegations.booking_id',
+                    'booking_doctor_delegations.role',
+                    'booking_doctor_delegations.amount',
+                    'doctors.name as doctor_name',
+                ])
+                ->each(function (object $row) use (&$delegations): void {
+                    $delegations[$row->booking_id][] = $row;
+                });
+
+            DB::table('surgeries')
+                ->whereIn('booking_id', $chunk->all())
+                ->get(['booking_id', 'supplies_used', 'supply_total'])
+                ->each(function (object $row) use (&$surgeries): void {
+                    $surgeries[$row->booking_id] ??= $row;
+                });
+
+            DB::table('insurance_claims')
+                ->whereIn('booking_id', $chunk->all())
+                ->where('status', PaidState::$name)
+                ->pluck('booking_id')
+                ->each(function (string $bookingId) use (&$paidClaims): void {
+                    $paidClaims[$bookingId] = 1;
+                });
+        }
+
+        $doctorIds = collect($doctorIds)->merge($bookings->pluck('doctor_id'))->filter()->unique()->values();
+
+        $this->batch = [
+            'bookingIds' => $bookingIds->flip()->all(),
+            'delegations' => $delegations,
+            'surgeries' => $surgeries,
+            'paidClaims' => $paidClaims,
+        ];
+
+        try {
+            return $this->shareLookup->batch($bookings, $doctorIds, $callback);
+        } finally {
+            $this->batch = null;
+        }
+    }
+
+    /** Whether batch() preloaded this booking's rows. */
+    private function isBatched(string $bookingId): bool
+    {
+        return $this->batch !== null && isset($this->batch['bookingIds'][$bookingId]);
+    }
+
+    /**
+     * @param  Collection<int, object>  $bookings
+     * @param  Collection<string, mixed>  $entitlements
+     */
+    private function buildClaims(Doctor $doctor, ?string $from, ?string $to, Collection $bookings, Collection $entitlements): array
+    {
+        $doctorId = $doctor->id;
         $rows = [];
         $totalDrShare = 0.0;
         $totalDebtDeducted = 0.0;
@@ -96,9 +197,11 @@ class DoctorClaimsService
             ];
 
             if (in_array($booking->dept, ['surgery', 'lasik'])) {
-                $surgery = DB::table('surgeries')
-                    ->where('booking_id', $booking->id)
-                    ->first(['supplies_used', 'supply_total']);
+                $surgery = $this->isBatched($booking->id)
+                    ? ($this->batch['surgeries'][$booking->id] ?? null)
+                    : DB::table('surgeries')
+                        ->where('booking_id', $booking->id)
+                        ->first(['supplies_used', 'supply_total']);
 
                 $row['supplies'] = $surgery
                     ? (json_decode($surgery->supplies_used ?? '[]', true) ?? [])
@@ -165,6 +268,10 @@ class DoctorClaimsService
      */
     public function delegatedTotal(string $bookingId): float
     {
+        if ($this->isBatched($bookingId)) {
+            return (float) collect($this->batch['delegations'][$bookingId] ?? [])->sum(fn (object $row): float => (float) $row->amount);
+        }
+
         return (float) DB::table('booking_doctor_delegations')
             ->where('booking_id', $bookingId)
             ->where('status', '!=', DelegationStatus::Void->value)
@@ -181,7 +288,7 @@ class DoctorClaimsService
      */
     public function delegationBreakdown(string $bookingId): array
     {
-        $rows = DB::table('booking_doctor_delegations')
+        $rows = $this->isBatched($bookingId) ? collect($this->batch['delegations'][$bookingId] ?? []) : DB::table('booking_doctor_delegations')
             ->leftJoin('doctors', 'doctors.id', '=', 'booking_doctor_delegations.doctor_id')
             ->where('booking_doctor_delegations.booking_id', $bookingId)
             ->where('booking_doctor_delegations.status', '!=', DelegationStatus::Void->value)
@@ -367,6 +474,10 @@ class DoctorClaimsService
 
         if ($dept !== Department::Labs->value || $payMethod !== PayMethod::Insurance->value) {
             return false;
+        }
+
+        if ($this->isBatched($booking->id)) {
+            return ! isset($this->batch['paidClaims'][$booking->id]);
         }
 
         return ! DB::table('insurance_claims')
