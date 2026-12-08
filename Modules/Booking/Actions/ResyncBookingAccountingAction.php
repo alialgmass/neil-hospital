@@ -45,6 +45,8 @@ class ResyncBookingAccountingAction
     public function execute(Booking $booking, bool $isFirstCollection = false): void
     {
         if ($booking->status instanceof CancelledState) {
+            DB::transaction(fn () => $this->syncBookingDoctorDebt->releaseAll($booking));
+
             return;
         }
 

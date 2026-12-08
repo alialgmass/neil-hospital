@@ -13,6 +13,7 @@ use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
+use Modules\Doctor\Actions\SyncBookingDoctorDebtAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Models\Doctor;
@@ -41,6 +42,7 @@ class ResyncBookingAccountingCommand extends Command
     public function handle(
         ResyncBookingAccountingAction $resync,
         SyncBookingDoctorDuesAction $syncDoctorDues,
+        SyncBookingDoctorDebtAction $syncDoctorDebt,
         DoctorClaimsService $doctorClaims,
     ): int {
         $isDryRun = (bool) $this->option('dry-run');
@@ -77,6 +79,8 @@ class ResyncBookingAccountingCommand extends Command
         );
         $this->info(($isDryRun ? 'سيتم تعديل ' : 'تم تعديل ').count($drifts).' حجز.');
 
+        $this->releaseDebtOfDeletedBookings($syncDoctorDebt, $isDryRun);
+
         $this->reportPaidBookingsOffTheirNetDue();
 
         if ($failures > 0) {
@@ -89,9 +93,27 @@ class ResyncBookingAccountingCommand extends Command
     }
 
     /**
-     * Non-cancelled bookings that already carry ledger entries or doctor
-     * debt, plus cash write-offs. Bookings never posted (historical imports)
-     * are not back-posted.
+     * Debt whose booking was deleted before deletion released it.
+     */
+    private function releaseDebtOfDeletedBookings(SyncBookingDoctorDebtAction $syncDoctorDebt, bool $isDryRun): void
+    {
+        $released = array_filter(
+            $syncDoctorDebt->releaseOrphaned($isDryRun),
+            fn (array $row): bool => $row['amount'] > 0,
+        );
+
+        if ($released === []) {
+            return;
+        }
+
+        $this->warn(($isDryRun ? 'سيتم إلغاء' : 'تم إلغاء').' مديونية حجوزات محذوفة:');
+        $this->table(['الطبيب', 'المبلغ'], array_map(fn (array $row): array => [$row['doctor'], (string) $row['amount']], $released));
+    }
+
+    /**
+     * Bookings that already carry ledger entries or doctor debt, plus cash
+     * write-offs; cancelled ones only for the debt they still carry. Bookings
+     * never posted (historical imports) are not back-posted.
      *
      * @return Builder<Booking>
      */
@@ -106,7 +128,9 @@ class ResyncBookingAccountingCommand extends Command
         $bookingsWithDebt = DoctorDebtSettlement::where('type', DebtEntryType::Incurred->value)->distinct()->pluck('booking_id');
 
         return Booking::query()
-            ->where('status', '!=', CancelledState::$name)
+            ->where(fn (Builder $query) => $query
+                ->where('status', '!=', CancelledState::$name)
+                ->orWhereIn('id', $bookingsWithDebt))
             ->when($this->option('file'), fn (Builder $query, string $fileNo) => $query->where('file_no', $fileNo))
             ->where(fn (Builder $query) => $query
                 ->whereIn('file_no', $postedFileNos)
@@ -128,6 +152,15 @@ class ResyncBookingAccountingCommand extends Command
      */
     private function drift(Booking $booking, SyncBookingDoctorDuesAction $syncDoctorDues, DoctorClaimsService $doctorClaims): ?array
     {
+        // A cancelled booking is no case at all: only the debt it left behind is compared.
+        if ($booking->status instanceof CancelledState) {
+            $debt = round((float) DoctorDebtSettlement::where('booking_id', $booking->id)
+                ->where('type', DebtEntryType::Incurred->value)
+                ->sum('amount'), 2);
+
+            return $debt > 0 ? [$booking->file_no, '—', '—', '—', '—', (string) $debt, '0 (ملغي)'] : null;
+        }
+
         $postedRevenue = $this->postedRevenue($booking);
         $paid = round((float) $booking->paid_amount, 2);
         $revenueDrifts = $postedRevenue !== null && $booking->pay_method !== PayMethod::Insurance && $postedRevenue !== $paid;

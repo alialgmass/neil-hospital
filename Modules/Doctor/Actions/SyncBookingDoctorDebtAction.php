@@ -14,7 +14,9 @@ use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
 use Modules\Booking\Models\Booking;
+use Modules\Doctor\Enums\DebtEntryType;
 use Modules\Doctor\Models\Doctor;
+use Modules\Doctor\Models\DoctorDebtSettlement;
 use Modules\Doctor\Services\DoctorClaimsService;
 
 /**
@@ -77,6 +79,89 @@ class SyncBookingDoctorDebtAction
         $doctor->releaseDebtForBooking($booking->id);
 
         $this->syncJournal($booking, $doctor, 0.0);
+    }
+
+    /**
+     * The booking stopped being a case — cancelled or deleted: every doctor
+     * it put debt on is released, in the records and the ledger.
+     */
+    public function releaseAll(Booking $booking): void
+    {
+        $debtorIds = DoctorDebtSettlement::where('booking_id', $booking->id)
+            ->where('type', DebtEntryType::Incurred->value)
+            ->pluck('doctor_id')
+            ->unique();
+
+        foreach ($debtorIds as $doctorId) {
+            $doctor = Doctor::find($doctorId);
+
+            if ($doctor) {
+                $this->release($booking, $doctor);
+            }
+        }
+    }
+
+    /**
+     * Debt left behind by bookings deleted before deletion released it: the
+     * records no longer point at a booking, so they are unwound by hand, and
+     * the ledger entries of file numbers that no longer exist are reversed.
+     *
+     * @return array<int, array{doctor: string, amount: float}> What was released, per doctor.
+     */
+    public function releaseOrphaned(bool $isDryRun = false): array
+    {
+        $orphans = DoctorDebtSettlement::query()
+            ->whereIn('type', [DebtEntryType::Incurred->value, DebtEntryType::Offset->value])
+            ->where(fn ($query) => $query->whereNull('booking_id')
+                ->orWhereNotIn('booking_id', Booking::query()->select('id')))
+            ->get();
+
+        $released = [];
+
+        foreach ($orphans->groupBy('doctor_id') as $doctorId => $rows) {
+            $doctor = Doctor::find($doctorId);
+            $incurred = (float) $rows->where('type', DebtEntryType::Incurred)->sum('amount');
+            $absorbed = (float) $rows->where('type', DebtEntryType::Offset)->sum('amount');
+            $outstanding = round(min(max(0.0, $incurred - $absorbed), max(0.0, (float) $doctor?->doctor_debt_balance)), 2);
+
+            $released[] = ['doctor' => (string) ($doctor?->name ?? $doctorId), 'amount' => $outstanding];
+
+            if ($isDryRun) {
+                continue;
+            }
+
+            if ($doctor && $outstanding > 0) {
+                $doctor->decrement('doctor_debt_balance', $outstanding);
+            }
+
+            DoctorDebtSettlement::whereKey($rows->modelKeys())->delete();
+        }
+
+        if (! $isDryRun) {
+            $this->reverseOrphanedJournal();
+        }
+
+        return $released;
+    }
+
+    private function reverseOrphanedJournal(): void
+    {
+        $date = today()->toDateString();
+
+        JournalEntry::query()
+            ->where('source', JournalSource::DOCTOR_SHIFT->value)
+            ->where('idempotency_key', 'like', self::KEY_PREFIX.':%')
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->whereNotIn('reference', Booking::query()->select('file_no'))
+            ->get()
+            ->each(fn (JournalEntry $entry) => $this->journalService->reverse(
+                entry: $entry,
+                reversalSource: JournalSource::DOCTOR_SHIFT,
+                reference: (string) $entry->reference,
+                description: "عكس مديونية طبيب — حجز محذوف: {$entry->reference}",
+                date: $date,
+            ));
     }
 
     /**
