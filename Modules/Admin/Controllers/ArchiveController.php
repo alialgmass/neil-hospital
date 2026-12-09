@@ -3,6 +3,7 @@
 namespace Modules\Admin\Controllers;
 
 use App\Http\Controllers\Controller;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +22,8 @@ use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class ArchiveController extends Controller
 {
-    private const MAX_FILE_KB = 2097152;
+    /** 100 MB per archive file. */
+    private const MAX_FILE_KB = 102400;
 
     private const ALLOWED_MIMES = 'jpg,jpeg,png,gif,bmp,tif,tiff,webp,pdf,doc,docx,xls,xlsx,mp4,zip';
 
@@ -94,6 +96,8 @@ class ArchiveController extends Controller
             $booking->addMedia($file)->toMediaCollection('archive-files');
         }
 
+        Inertia::flash('archivedBookingId', $booking->id);
+
         return redirect()->route('archive')->with('success', 'تم إضافة السجل إلى الأرشيف بنجاح.');
     }
 
@@ -128,12 +132,24 @@ class ArchiveController extends Controller
     public function initializeChunkedUpload(Request $request, Booking $booking): JsonResponse
     {
         $data = $request->validate([
-            'file_name' => ['required', 'string', 'max:255'],
+            'file_name' => ['required', 'string', 'max:255', function (string $attribute, mixed $value, Closure $fail): void {
+                $extension = strtolower(pathinfo((string) $value, PATHINFO_EXTENSION));
+
+                if (! in_array($extension, explode(',', self::ALLOWED_MIMES), true)) {
+                    $fail('نوع الملف غير مدعوم.');
+                }
+            }],
             'mime_type' => ['required', 'string', 'max:120'],
             'file_size' => ['required', 'integer', 'min:1', 'max:'.(self::MAX_FILE_KB * 1024)],
             'chunk_size' => ['required', 'integer', 'min:1048576', 'max:10485760'],
             'total_chunks' => ['required', 'integer', 'min:1', 'max:10000'],
+        ], [
+            'file_size.max' => 'حجم الملف يجب ألا يتجاوز '.(self::MAX_FILE_KB / 1024).' ميجابايت.',
         ]);
+
+        if ((int) ceil($data['file_size'] / $data['chunk_size']) !== (int) $data['total_chunks']) {
+            return response()->json(['message' => 'عدد أجزاء الملف غير صحيح.'], 422);
+        }
 
         $session = ArchiveUploadSession::create([
             ...$data,
@@ -168,37 +184,48 @@ class ArchiveController extends Controller
         return response()->json(['received' => $received]);
     }
 
-    public function completeChunkedUpload(Request $request, Booking $booking, ArchiveUploadSession $upload): RedirectResponse
+    public function completeChunkedUpload(Request $request, Booking $booking, ArchiveUploadSession $upload): JsonResponse
     {
         abort_unless($upload->booking_id === $booking->id, 404);
 
         $received = $upload->received_chunks ?? [];
-        if (count($received) !== $upload->total_chunks || $received !== range(0, $upload->total_chunks - 1)) {
-            return back()->withErrors(['file' => 'لم تكتمل أجزاء الملف، حاول مرة أخرى.']);
+        if ($received !== range(0, $upload->total_chunks - 1)) {
+            return response()->json(['message' => 'لم تكتمل أجزاء الملف، حاول مرة أخرى.'], 422);
         }
 
         $disk = Storage::disk('local');
         $directory = "archive-chunks/{$upload->id}";
-        $assembled = $disk->path("archive-chunks/{$upload->id}-complete");
-        $output = fopen($assembled, 'wb');
-        for ($index = 0; $index < $upload->total_chunks; $index++) {
-            $input = fopen($disk->path("{$directory}/{$index}"), 'rb');
-            stream_copy_to_stream($input, $output);
-            fclose($input);
+        $assembledPath = "archive-chunks/{$upload->id}-complete";
+        $assembled = $disk->path($assembledPath);
+
+        try {
+            $output = fopen($assembled, 'wb');
+            for ($index = 0; $index < $upload->total_chunks; $index++) {
+                $input = fopen($disk->path("{$directory}/{$index}"), 'rb');
+                stream_copy_to_stream($input, $output);
+                fclose($input);
+            }
+            fclose($output);
+
+            if (filesize($assembled) !== $upload->file_size) {
+                return response()->json(['message' => 'حجم الملف المرفوع غير مطابق، حاول مرة أخرى.'], 422);
+            }
+
+            $file = new UploadedFile($assembled, $upload->file_name, $upload->mime_type, null, true);
+            Validator::make(['file' => $file], [
+                'file' => ['required', 'file', 'max:'.self::MAX_FILE_KB, 'mimes:'.self::ALLOWED_MIMES],
+            ], self::uploadMessages())->validate();
+
+            $media = $booking->addMedia($assembled)
+                ->usingFileName($upload->file_name)
+                ->toMediaCollection('archive-files');
+        } finally {
+            $disk->deleteDirectory($directory);
+            $disk->delete($assembledPath);
+            $upload->delete();
         }
-        fclose($output);
 
-        $file = new UploadedFile($assembled, $upload->file_name, $upload->mime_type, null, true);
-        Validator::make(['file' => $file], [
-            'file' => ['required', 'file', 'max:'.self::MAX_FILE_KB, 'mimes:'.self::ALLOWED_MIMES],
-        ], self::uploadMessages())->validate();
-
-        $booking->addMedia($assembled)->usingFileName($upload->file_name)->toMediaCollection('archive-files');
-        $disk->deleteDirectory($directory);
-        $disk->delete("archive-chunks/{$upload->id}-complete");
-        $upload->delete();
-
-        return back()->with('success', 'تم رفع الملف بنجاح.');
+        return response()->json(['media_id' => $media->id, 'message' => 'تم رفع الملف بنجاح.']);
     }
 
     public function destroyMedia(Media $media): RedirectResponse

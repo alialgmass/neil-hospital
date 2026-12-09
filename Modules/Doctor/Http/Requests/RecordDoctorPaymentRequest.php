@@ -21,7 +21,7 @@ class RecordDoctorPaymentRequest extends FormRequest
     {
         return [
             'doctor_id' => ['required', 'string', 'exists:doctors,id'],
-            'amount' => ['required', 'numeric', 'min:0.01'],
+            'amount' => ['required', 'numeric', 'min:0'],
             'period_from' => ['nullable', 'date'],
             'period_to' => ['nullable', 'date', 'after_or_equal:period_from'],
             'paid_at' => ['required', 'date'],

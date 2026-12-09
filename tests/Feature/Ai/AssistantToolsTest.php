@@ -13,10 +13,14 @@ use App\Ai\Tools\RunReport;
 use App\Ai\Tools\SearchBookings;
 use App\Ai\Tools\SearchPatients;
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
+use Modules\Accounting\Models\Account;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
@@ -50,6 +54,34 @@ class AssistantToolsTest extends TestCase
         $this->assertFalse($names->contains('GetDoctorDues'));
         $this->assertFalse($names->contains('CreateTreasuryEntry'));
         $this->assertFalse($names->contains('RecordDoctorPayment'));
+    }
+
+    public function test_create_treasury_entry_posts_against_the_given_account(): void
+    {
+        $this->seed(AccountsSeeder::class);
+        $this->actingAs($this->userWith(['treasury.write']));
+        $expenseId = Account::where('code', '5250')->value('id');
+
+        $result = $this->callTool(new CreateTreasuryEntry, [
+            'type' => 'out',
+            'description' => 'قرطاسية',
+            'amount' => 120,
+            'account_id' => $expenseId,
+        ]);
+
+        $journal = JournalEntry::where('idempotency_key', "treasury_entry:{$result['id']}")->firstOrFail();
+        $this->assertSame($expenseId, $journal->debit_account_id);
+        $this->assertSame(Account::where('code', '1010')->value('id'), $journal->credit_account_id);
+    }
+
+    public function test_create_treasury_entry_requires_an_account(): void
+    {
+        $this->seed(AccountsSeeder::class);
+        $this->actingAs($this->userWith(['treasury.write']));
+
+        $this->expectException(ValidationException::class);
+
+        $this->callTool(new CreateTreasuryEntry, ['type' => 'in', 'description' => 'إيداع', 'amount' => 50]);
     }
 
     public function test_run_report_checks_the_reports_own_permission(): void

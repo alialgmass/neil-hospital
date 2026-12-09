@@ -13,7 +13,10 @@ import {
 import { computed, ref } from 'vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
-import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
+import {
+    NO_PERMISSION_TITLE,
+    usePermissions,
+} from '@/composables/usePermissions';
 
 interface TreasuryEntry {
     id: string;
@@ -47,6 +50,7 @@ const props = defineProps<{
     balance: Balance;
     todayNet: number;
     filters: { type?: string; source?: string; from?: string; to?: string };
+    accounts: { id: string; code: string; name: string }[];
 }>();
 
 const columns = [
@@ -67,7 +71,9 @@ const canEdit = computed(() => can('treasury.edit'));
 const canDelete = computed(() => can('treasury.delete'));
 
 function isEditable(entry: TreasuryEntry): boolean {
-    return entry.source === 'manual' && !entry.reversed_at && !entry.reversal_of_id;
+    return (
+        entry.source === 'manual' && !entry.reversed_at && !entry.reversal_of_id
+    );
 }
 
 const typeFilter = ref(props.filters.type ?? '');
@@ -166,6 +172,7 @@ function submit() {
                 form.reset();
             },
         });
+
         return;
     }
 
@@ -191,6 +198,7 @@ function doDelete() {
     if (!confirmingDeleteId.value) {
         return;
     }
+
     router.delete(`/treasury/${confirmingDeleteId.value}`, {
         onFinish: () => {
             confirmingDeleteId.value = null;
@@ -204,7 +212,9 @@ const modalTitle = computed(() => {
     }
 
     if (voucherMode.value) {
-        return voucherMode.value === 'in' ? 'إيصال استلام جديد' : 'إيصال صرف جديد';
+        return voucherMode.value === 'in'
+            ? 'إيصال استلام جديد'
+            : 'إيصال صرف جديد';
     }
 
     return 'تسجيل حركة خزنة';
@@ -221,6 +231,12 @@ const beneficiaryLabel = computed(() => {
 
     return 'الجهة / المستفيد';
 });
+
+const accountLabel = computed(() =>
+    form.type === 'in'
+        ? 'الحساب الدائن (مصدر المبلغ المستلم) *'
+        : 'الحساب المُرحَّل إليه المبلغ المصروف *',
+);
 
 const sourceLabels: Record<string, string> = {
     manual: 'يدوي',
@@ -459,7 +475,10 @@ function printPage() {
             </template>
             <template #cell-source="{ value, row }">
                 {{ sourceLabels[value as string] ?? value }}
-                <span v-if="(row as TreasuryEntry).reversed_at" class="ms-1 rounded-full bg-hospital-bg px-1.5 py-0.5 text-[10px] font-bold text-hospital-text-3">
+                <span
+                    v-if="(row as TreasuryEntry).reversed_at"
+                    class="ms-1 rounded-full bg-hospital-bg px-1.5 py-0.5 text-[10px] font-bold text-hospital-text-3"
+                >
                     معكوسة ↩
                 </span>
             </template>
@@ -471,16 +490,32 @@ function printPage() {
                     <Link
                         :href="`/treasury/${(row as TreasuryEntry).id}/voucher`"
                         class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-bg hover:text-hospital-primary"
-                        :title="(row as TreasuryEntry).type === 'in' ? 'طباعة إيصال استلام' : 'طباعة إيصال صرف'"
+                        :title="
+                            (row as TreasuryEntry).type === 'in'
+                                ? 'طباعة إيصال استلام'
+                                : 'طباعة إيصال صرف'
+                        "
                     >
                         <Printer class="h-4 w-4" />
                     </Link>
                     <button
                         type="button"
                         class="rounded p-1.5 text-hospital-text-3 transition-colors disabled:cursor-not-allowed disabled:opacity-30"
-                        :class="canEdit && isEditable(row as TreasuryEntry) ? 'hover:bg-hospital-warning-pale hover:text-hospital-warning' : ''"
-                        :disabled="!canEdit || !isEditable(row as TreasuryEntry)"
-                        :title="!canEdit ? NO_PERMISSION_TITLE : isEditable(row as TreasuryEntry) ? 'تعديل' : 'يُعدَّل من شاشته الأصلية أو معكوسة بالفعل'"
+                        :class="
+                            canEdit && isEditable(row as TreasuryEntry)
+                                ? 'hover:bg-hospital-warning-pale hover:text-hospital-warning'
+                                : ''
+                        "
+                        :disabled="
+                            !canEdit || !isEditable(row as TreasuryEntry)
+                        "
+                        :title="
+                            !canEdit
+                                ? NO_PERMISSION_TITLE
+                                : isEditable(row as TreasuryEntry)
+                                  ? 'تعديل'
+                                  : 'يُعدَّل من شاشته الأصلية أو معكوسة بالفعل'
+                        "
                         @click="openEdit(row as TreasuryEntry)"
                     >
                         <Edit3 class="h-4 w-4" />
@@ -488,9 +523,21 @@ function printPage() {
                     <button
                         type="button"
                         class="rounded p-1.5 text-hospital-text-3 transition-colors disabled:cursor-not-allowed disabled:opacity-30"
-                        :class="canDelete && isEditable(row as TreasuryEntry) ? 'hover:bg-hospital-danger-pale hover:text-hospital-danger' : ''"
-                        :disabled="!canDelete || !isEditable(row as TreasuryEntry)"
-                        :title="!canDelete ? NO_PERMISSION_TITLE : isEditable(row as TreasuryEntry) ? 'حذف' : 'يُعدَّل من شاشته الأصلية أو معكوسة بالفعل'"
+                        :class="
+                            canDelete && isEditable(row as TreasuryEntry)
+                                ? 'hover:bg-hospital-danger-pale hover:text-hospital-danger'
+                                : ''
+                        "
+                        :disabled="
+                            !canDelete || !isEditable(row as TreasuryEntry)
+                        "
+                        :title="
+                            !canDelete
+                                ? NO_PERMISSION_TITLE
+                                : isEditable(row as TreasuryEntry)
+                                  ? 'حذف'
+                                  : 'يُعدَّل من شاشته الأصلية أو معكوسة بالفعل'
+                        "
                         @click="confirmDelete(row as TreasuryEntry)"
                     >
                         <Trash2 class="h-4 w-4" />
@@ -574,9 +621,9 @@ function printPage() {
                     </p>
                 </div>
                 <div>
-                    <label class="mb-1 block text-sm font-medium"
-                        >{{ beneficiaryLabel }}</label
-                    >
+                    <label class="mb-1 block text-sm font-medium">{{
+                        beneficiaryLabel
+                    }}</label>
                     <input
                         v-model="form.beneficiary"
                         type="text"
@@ -587,6 +634,38 @@ function printPage() {
                         class="mt-1 text-xs text-hospital-danger"
                     >
                         {{ form.errors.beneficiary }}
+                    </p>
+                </div>
+                <div class="col-span-2">
+                    <label class="mb-1 block text-sm font-medium">{{
+                        accountLabel
+                    }}</label>
+                    <select
+                        v-model="form.account_id"
+                        required
+                        class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none"
+                    >
+                        <option value="" disabled>— اختر الحساب —</option>
+                        <option
+                            v-for="account in accounts"
+                            :key="account.id"
+                            :value="account.id"
+                        >
+                            {{ account.code }} — {{ account.name }}
+                        </option>
+                    </select>
+                    <p class="mt-1 text-xs text-hospital-text-3">
+                        {{
+                            form.type === 'in'
+                                ? 'القيد: من ح/ الخزينة (1010) إلى ح/ الحساب المختار'
+                                : 'القيد: من ح/ الحساب المختار إلى ح/ الخزينة (1010)'
+                        }}
+                    </p>
+                    <p
+                        v-if="form.errors.account_id"
+                        class="mt-1 text-xs text-hospital-danger"
+                    >
+                        {{ form.errors.account_id }}
                     </p>
                 </div>
                 <div class="col-span-2">
@@ -613,21 +692,45 @@ function printPage() {
                     :disabled="form.processing"
                     class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
                 >
-                    {{ editingId ? 'حفظ التعديلات' : voucherMode ? 'إصدار الإيصال وطباعته' : 'تسجيل' }}
+                    {{
+                        editingId
+                            ? 'حفظ التعديلات'
+                            : voucherMode
+                              ? 'إصدار الإيصال وطباعته'
+                              : 'تسجيل'
+                    }}
                 </button>
             </div>
         </form>
     </Modal>
 
     <!-- Delete Confirmation Modal -->
-    <Modal :model-value="confirmingDeleteId !== null" title="تأكيد الحذف" size="sm" @update:model-value="confirmingDeleteId = null">
+    <Modal
+        :model-value="confirmingDeleteId !== null"
+        title="تأكيد الحذف"
+        size="sm"
+        @update:model-value="confirmingDeleteId = null"
+    >
         <div class="space-y-4">
             <p class="text-sm text-hospital-text-2">
-                هل أنت متأكد من حذف هذه الحركة؟ سيتم تسجيل قيد عكسي بنفس المبلغ للحفاظ على أرشيف الحركات — لن يُحذف السجل الأصلي.
+                هل أنت متأكد من حذف هذه الحركة؟ سيتم تسجيل قيد عكسي بنفس المبلغ
+                للحفاظ على أرشيف الحركات — لن يُحذف السجل الأصلي.
             </p>
             <div class="flex justify-end gap-2">
-                <button type="button" class="rounded-lg border border-hospital-border px-4 py-2 text-sm hover:bg-hospital-bg" @click="confirmingDeleteId = null">إلغاء</button>
-                <button type="button" class="rounded-lg bg-hospital-danger px-4 py-2 text-sm font-medium text-white hover:opacity-90" @click="doDelete">تأكيد الحذف</button>
+                <button
+                    type="button"
+                    class="rounded-lg border border-hospital-border px-4 py-2 text-sm hover:bg-hospital-bg"
+                    @click="confirmingDeleteId = null"
+                >
+                    إلغاء
+                </button>
+                <button
+                    type="button"
+                    class="rounded-lg bg-hospital-danger px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+                    @click="doDelete"
+                >
+                    تأكيد الحذف
+                </button>
             </div>
         </div>
     </Modal>

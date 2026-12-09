@@ -3,8 +3,11 @@
 namespace Tests\Feature\Accounting;
 
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
+use Modules\Accounting\Models\Account;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Models\TreasuryEntry;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -21,6 +24,8 @@ class TreasuryVoucherTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->seed(AccountsSeeder::class);
 
         Permission::firstOrCreate(['name' => 'treasury.view', 'guard_name' => 'web']);
         Permission::firstOrCreate(['name' => 'treasury.write', 'guard_name' => 'web']);
@@ -107,6 +112,7 @@ class TreasuryVoucherTest extends TestCase
             'amount' => 1200,
             'date' => '2026-10-06',
             'reference_no' => 'R-77',
+            'account_id' => $this->accountId('5250'),
         ], $overrides);
     }
 
@@ -128,6 +134,82 @@ class TreasuryVoucherTest extends TestCase
         $this->actingAs($this->writer)->post('/treasury/vouchers', $this->voucherPayload(['type' => 'out']));
 
         $this->assertSame('out', TreasuryEntry::firstOrFail()->type->value);
+    }
+
+    private function accountId(string $code): string
+    {
+        return Account::where('code', $code)->value('id');
+    }
+
+    public function test_receipt_voucher_posts_debit_cash_credit_chosen_account(): void
+    {
+        $this->actingAs($this->writer)->post('/treasury/vouchers', $this->voucherPayload([
+            'type' => 'in',
+            'account_id' => $this->accountId('2060'),
+        ]))->assertSessionHasNoErrors();
+
+        $entry = TreasuryEntry::firstOrFail();
+        $journal = JournalEntry::where('idempotency_key', "treasury_entry:{$entry->id}")->firstOrFail();
+
+        $this->assertSame($this->accountId('1010'), $journal->debit_account_id);
+        $this->assertSame($this->accountId('2060'), $journal->credit_account_id);
+        $this->assertEquals(1200.0, (float) $journal->amount);
+        $this->assertSame('treasury_manual', $journal->source instanceof \BackedEnum ? $journal->source->value : $journal->source);
+        $this->assertSame($entry->voucherNumber(), $journal->reference);
+        $this->assertSame($this->accountId('2060'), $entry->account_id);
+    }
+
+    public function test_payment_voucher_posts_debit_chosen_account_credit_cash_and_reaches_balances(): void
+    {
+        $this->actingAs($this->writer)->post('/treasury/vouchers', $this->voucherPayload([
+            'type' => 'out',
+            'amount' => 300,
+            'account_id' => $this->accountId('5250'),
+        ]))->assertSessionHasNoErrors();
+
+        $journal = JournalEntry::firstOrFail();
+        $this->assertSame($this->accountId('5250'), $journal->debit_account_id);
+        $this->assertSame($this->accountId('1010'), $journal->credit_account_id);
+
+        // The trial balance reads account balances moved by the journal.
+        $this->assertEquals(300.0, (float) Account::where('code', '5250')->value('balance'));
+    }
+
+    public function test_plain_manual_entry_also_posts_to_the_journal(): void
+    {
+        $this->actingAs($this->writer)->post('/treasury', [
+            'type' => 'out',
+            'description' => 'قرطاسية',
+            'amount' => 80,
+            'date' => '2026-10-06',
+            'account_id' => $this->accountId('5250'),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, JournalEntry::where('source', 'treasury_manual')->count());
+    }
+
+    public function test_voucher_requires_an_account(): void
+    {
+        $this->actingAs($this->writer)
+            ->post('/treasury/vouchers', $this->voucherPayload(['account_id' => '']))
+            ->assertSessionHasErrors('account_id');
+
+        $this->assertSame(0, TreasuryEntry::count());
+        $this->assertSame(0, JournalEntry::count());
+    }
+
+    public function test_voucher_rejects_cash_parent_and_inactive_accounts(): void
+    {
+        $inactive = Account::where('code', '5250')->firstOrFail();
+        $inactive->update(['is_active' => false]);
+
+        foreach (['1010', '5200', '5250'] as $code) {
+            $this->actingAs($this->writer)
+                ->post('/treasury/vouchers', $this->voucherPayload(['account_id' => $this->accountId($code)]))
+                ->assertSessionHasErrors('account_id');
+        }
+
+        $this->assertSame(0, TreasuryEntry::count());
     }
 
     public function test_voucher_requires_party_amount_and_description(): void

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Ai\Tools\AskUserChoice;
 use App\Ai\Tools\ListOptions;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Tools\Request;
@@ -156,6 +157,26 @@ class AiChoiceToolsTest extends TestCase
         $result = json_decode($this->listOptions(['type' => 'insurance_companies']), true);
 
         $this->assertSame(['ACT'], array_column($result['options'], 'description'));
+    }
+
+    public function test_list_options_returns_postable_accounts_without_cash_or_parents(): void
+    {
+        $this->seed(AccountsSeeder::class);
+
+        $result = json_decode($this->listOptions(['type' => 'accounts', 'search' => '52', 'limit' => 50]), true);
+        $labels = array_column($result['options'], 'label');
+
+        $this->assertNotEmpty(array_filter($labels, fn (string $label): bool => str_starts_with($label, '5250 ')));
+        $this->assertEmpty(array_filter($labels, fn (string $label): bool => str_starts_with($label, '5200 ')));
+        $this->assertEmpty(array_filter($this->labelsFor('1010'), fn (string $label): bool => str_starts_with($label, '1010 ')));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function labelsFor(string $search): array
+    {
+        return array_column(json_decode($this->listOptions(['type' => 'accounts', 'search' => $search]), true)['options'], 'label');
     }
 
     /**

@@ -7,6 +7,8 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Collection;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
+use Modules\Accounting\Enums\AccountCode;
+use Modules\Accounting\Models\Account;
 use Modules\Admin\Enums\SystemModule;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Service;
@@ -28,11 +30,12 @@ class ListOptions implements Tool
         'insurance_companies',
         'booking_statuses',
         'pay_methods',
+        'accounts',
     ];
 
     public function description(): Stringable|string
     {
-        return 'List real, selectable options (departments, services, doctors, insurance companies, booking statuses, pay methods). Use it before AskUserChoice so the popup shows actual values instead of guessed IDs.';
+        return 'List real, selectable options (departments, services, doctors, insurance companies, booking statuses, pay methods, postable ledger accounts — search by code or name). Use it before AskUserChoice so the popup shows actual values instead of guessed IDs.';
     }
 
     public function handle(Request $request): Stringable|string
@@ -55,6 +58,7 @@ class ListOptions implements Tool
             'insurance_companies' => $this->insuranceCompanies($search, $limit),
             'booking_statuses' => $this->bookingStatuses($search),
             'pay_methods' => $this->payMethods($search),
+            'accounts' => $this->accounts($search, $limit),
         };
 
         $options = $options->values();
@@ -205,5 +209,31 @@ class ListOptions implements Tool
             ->implode('، ');
 
         return $labels !== '' ? $labels : null;
+    }
+
+    /**
+     * Active, postable leaf accounts (cash 1010 excluded) — the contra
+     * account a treasury voucher posts against.
+     *
+     * @return Collection<int, array{value: string, label: string, description: string|null}>
+     */
+    private function accounts(string $search, int $limit): Collection
+    {
+        return Account::query()
+            ->where('is_postable', true)
+            ->where('is_active', true)
+            ->where('code', '!=', AccountCode::CASH->value)
+            ->whereDoesntHave('children')
+            ->when($search !== '', fn ($query) => $query->where(
+                fn ($query) => $query->where('name', 'like', '%'.$search.'%')->orWhere('code', 'like', $search.'%')
+            ))
+            ->orderBy('code')
+            ->limit($limit + 1)
+            ->get(['id', 'code', 'name'])
+            ->map(fn (Account $account): array => [
+                'value' => $account->id,
+                'label' => "{$account->code} — {$account->name}",
+                'description' => null,
+            ]);
     }
 }

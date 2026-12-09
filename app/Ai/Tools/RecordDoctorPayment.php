@@ -43,7 +43,7 @@ class RecordDoctorPayment implements Approvable, RequiresPermission, Tool
 
         $data = $request->validate([
             'doctor_id' => ['required', 'string', 'exists:doctors,id'],
-            'amount' => ['required', 'numeric', 'min:0.01'],
+            'amount' => ['required', 'numeric', 'min:0'],
             'period_from' => ['nullable', 'date_format:Y-m-d'],
             'period_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:period_from'],
             'paid_at' => ['nullable', 'date_format:Y-m-d'],
@@ -78,7 +78,7 @@ class RecordDoctorPayment implements Approvable, RequiresPermission, Tool
     {
         return [
             'doctor_id' => $schema->string()->required()->description('Doctor ULID (from ListOptions type=doctors).'),
-            'amount' => $schema->number()->required()->min(0.01),
+            'amount' => $schema->number()->required()->min(0)->description('Payout amount. 0 only to book a period\'s doctor debt when it ate the whole dues (period_from/period_to required).'),
             'period_from' => $schema->string()->nullable()->description('Start of the dues period being paid (YYYY-MM-DD).'),
             'period_to' => $schema->string()->nullable()->description('End of the dues period being paid (YYYY-MM-DD).'),
             'paid_at' => $schema->string()->nullable()->description('Payment date (YYYY-MM-DD). Defaults to today.'),

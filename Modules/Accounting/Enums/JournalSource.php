@@ -25,6 +25,7 @@ enum JournalSource: string
     case PURCHASE_RETURN = 'purchase_return';
     case LENS_EXCHANGE = 'lens_exchange';
     case STOCK_ADJUSTMENT = 'stock_adjustment';
+    case TREASURY_MANUAL = 'treasury_manual';
 
     public function label(): string
     {
@@ -50,6 +51,7 @@ enum JournalSource: string
             self::PURCHASE_RETURN => 'مرتجع مشتريات',
             self::LENS_EXCHANGE => 'استبدال عدسات',
             self::STOCK_ADJUSTMENT => 'تسوية مخزن',
+            self::TREASURY_MANUAL => 'حركة خزينة / إيصال',
         };
     }
 }

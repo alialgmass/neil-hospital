@@ -129,7 +129,68 @@ const form = useForm({
 
 function onCreateFilesChange(event: Event) {
     const input = event.target as HTMLInputElement;
-    form.files = Array.from(input.files ?? []);
+    const files = Array.from(input.files ?? []);
+
+    form.clearErrors('files');
+
+    if (files.some((file) => file.size > MAX_UPLOAD_BYTES)) {
+        form.setError('files', TOO_LARGE_MESSAGE);
+        input.value = '';
+        form.files = [];
+
+        return;
+    }
+
+    form.files = files;
+}
+
+const createUploading = ref(false);
+const createUploadStatus = ref('');
+
+/** Attachments go up in chunks after the record exists, so size is not bound by one request. */
+async function uploadCreatedFiles(bookingId: string, files: File[]) {
+    createUploading.value = true;
+    const failed: string[] = [];
+
+    for (const [position, file] of files.entries()) {
+        try {
+            await uploadInChunks(bookingId, file, (percent) => {
+                createUploadStatus.value = `ملف ${position + 1}/${files.length} · ${percent}%`;
+            });
+        } catch (error) {
+            failed.push(`${file.name}: ${uploadErrorText(error)}`);
+        }
+    }
+
+    createUploading.value = false;
+    createUploadStatus.value = '';
+
+    closeAddModal();
+    router.reload({
+        preserveScroll: true,
+        onFinish: () => {
+            if (failed.length === 0) {
+                return;
+            }
+
+            // The record is saved: reopen its files modal so the user retries only the failed files.
+            activeBookingId.value = bookingId;
+            showFilesModal.value = true;
+            uploadForm.setError(
+                'file',
+                `تم حفظ السجل لكن فشل رفع: ${failed.join(' — ')}`,
+            );
+        },
+    });
+}
+
+function closeAddModal() {
+    showAddModal.value = false;
+    form.reset();
+
+    if (createFileInput.value) {
+        createFileInput.value.value = '';
+    }
 }
 
 // File management
@@ -139,12 +200,126 @@ const activeBooking = computed(
         props.bookings.data.find((b) => b.id === activeBookingId.value) ?? null,
 );
 const showFilesModal = ref(false);
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_UPLOAD_MB = 100;
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+const TOO_LARGE_MESSAGE = `حجم الملف يجب ألا يتجاوز ${MAX_UPLOAD_MB} ميجابايت.`;
+const CHUNK_SIZE = 2 * 1024 * 1024;
+const CHUNK_RETRIES = 3;
 const uploadForm = useForm({ file: null as File | null });
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploadProgress = ref(0);
 const chunkUploading = ref(false);
-const CHUNK_SIZE = 5 * 1024 * 1024;
+
+function csrfToken(): string {
+    return (
+        document
+            .querySelector('meta[name="csrf-token"]')
+            ?.getAttribute('content') ?? ''
+    );
+}
+
+async function errorMessage(response: Response, fallback: string) {
+    try {
+        const body = await response.json();
+
+        return (
+            (
+                Object.values(body.errors ?? {})[0] as string[] | undefined
+            )?.[0] ??
+            body.message ??
+            fallback
+        );
+    } catch {
+        return fallback;
+    }
+}
+
+function uploadErrorText(error: unknown): string {
+    // TypeError = network failure from fetch; its message is not user-facing.
+    return error instanceof Error && !(error instanceof TypeError)
+        ? error.message
+        : 'فشل رفع الملف، حاول مرة أخرى.';
+}
+
+/**
+ * Uploads one file to a booking's archive in CHUNK_SIZE pieces, retrying each
+ * chunk so a flaky connection does not restart the whole file.
+ */
+async function uploadInChunks(
+    bookingId: string,
+    file: File,
+    onProgress: (percent: number) => void,
+): Promise<void> {
+    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const headers = { Accept: 'application/json', 'X-CSRF-TOKEN': csrfToken() };
+
+    const initResponse = await fetch(init({ booking: bookingId }).url, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            file_name: file.name,
+            mime_type: file.type || 'application/octet-stream',
+            file_size: file.size,
+            chunk_size: CHUNK_SIZE,
+            total_chunks: totalChunks,
+        }),
+    });
+
+    if (!initResponse.ok) {
+        throw new Error(await errorMessage(initResponse, 'فشل بدء رفع الملف.'));
+    }
+
+    const { upload_id: uploadId } = await initResponse.json();
+
+    for (let index = 0; index < totalChunks; index++) {
+        const body = new FormData();
+        body.append('index', String(index));
+        body.append(
+            'chunk',
+            file.slice(
+                index * CHUNK_SIZE,
+                Math.min(file.size, (index + 1) * CHUNK_SIZE),
+            ),
+            file.name,
+        );
+
+        let response: Response | null = null;
+
+        for (let attempt = 0; attempt < CHUNK_RETRIES; attempt++) {
+            try {
+                response = await fetch(
+                    chunk({ booking: bookingId, upload: uploadId }).url,
+                    { method: 'POST', headers, body },
+                );
+
+                if (response.ok || response.status < 500) {
+                    break;
+                }
+            } catch {
+                response = null;
+            }
+        }
+
+        if (!response?.ok) {
+            throw new Error(
+                response
+                    ? await errorMessage(response, 'فشل رفع جزء من الملف.')
+                    : 'انقطع الاتصال أثناء رفع الملف.',
+            );
+        }
+
+        onProgress(Math.round(((index + 1) / totalChunks) * 100));
+    }
+
+    const completeResponse = await fetch(
+        complete({ booking: bookingId, upload: uploadId }).url,
+        { method: 'POST', headers },
+    );
+
+    if (!completeResponse.ok) {
+        throw new Error(await errorMessage(completeResponse, 'فشل حفظ الملف.'));
+    }
+}
 
 function openFilesModal(booking: Booking) {
     activeBookingId.value = booking.id;
@@ -158,7 +333,7 @@ function onFileChange(event: Event) {
     uploadForm.clearErrors();
 
     if (file && file.size > MAX_UPLOAD_BYTES) {
-        uploadForm.setError('file', 'حجم الملف يجب ألا يتجاوز 200 ميجابايت.');
+        uploadForm.setError('file', TOO_LARGE_MESSAGE);
         input.value = '';
         uploadForm.file = null;
 
@@ -173,52 +348,27 @@ async function submitUpload() {
         return;
     }
 
-    const file = uploadForm.file;
-    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
     chunkUploading.value = true;
     uploadProgress.value = 0;
+    uploadForm.clearErrors();
 
     try {
-        const initResponse = await fetch(init({ booking: activeBookingId.value! }).url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
-            body: JSON.stringify({ file_name: file.name, mime_type: file.type || 'application/octet-stream', file_size: file.size, chunk_size: CHUNK_SIZE, total_chunks: totalChunks }),
-        });
-
-        if (!initResponse.ok) {
-throw new Error('init');
-}
-
-        const { upload_id: uploadId } = await initResponse.json();
-
-        for (let index = 0; index < totalChunks; index++) {
-            const body = new FormData();
-            body.append('index', String(index));
-            body.append('chunk', file.slice(index * CHUNK_SIZE, Math.min(file.size, (index + 1) * CHUNK_SIZE)), file.name);
-            const response = await fetch(chunk({ booking: activeBookingId.value!, upload: uploadId }).url, { method: 'POST', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf }, body });
-
-            if (!response.ok) {
-throw new Error('chunk');
-}
-
-            uploadProgress.value = Math.round(((index + 1) / totalChunks) * 100);
-        }
-
-        const completeResponse = await fetch(complete({ booking: activeBookingId.value!, upload: uploadId }).url, { method: 'POST', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf } });
-
-        if (!completeResponse.ok) {
-throw new Error('complete');
-}
+        await uploadInChunks(
+            activeBooking.value.id,
+            uploadForm.file,
+            (percent) => {
+                uploadProgress.value = percent;
+            },
+        );
 
         router.reload({ preserveScroll: true });
         uploadForm.reset();
 
         if (fileInput.value) {
-fileInput.value.value = '';
-}
-    } catch {
-        uploadForm.setError('file', 'فشل رفع الملف، حاول مرة أخرى.');
+            fileInput.value.value = '';
+        }
+    } catch (error) {
+        uploadForm.setError('file', uploadErrorText(error));
     } finally {
         chunkUploading.value = false;
     }
@@ -237,15 +387,21 @@ function printBarcode(id: string) {
 }
 
 function submitArchive() {
-    form.post('/archive', {
-        forceFormData: true,
-        onSuccess: () => {
-            showAddModal.value = false;
-            form.reset();
+    const files = [...form.files];
 
-            if (createFileInput.value) {
-                createFileInput.value.value = '';
+    form.transform((data) => ({ ...data, files: [] })).post('/archive', {
+        onSuccess: (successPage) => {
+            const bookingId = (
+                successPage.flash as { archivedBookingId?: string } | undefined
+            )?.archivedBookingId;
+
+            if (files.length > 0 && bookingId) {
+                uploadCreatedFiles(bookingId, files);
+
+                return;
             }
+
+            closeAddModal();
         },
     });
 }
@@ -738,20 +894,33 @@ function goToPage(page: number) {
                     <button
                         type="submit"
                         class="flex shrink-0 items-center gap-2 rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
-                        :disabled="!uploadForm.file || uploadForm.processing || chunkUploading"
+                        :disabled="
+                            !uploadForm.file ||
+                            uploadForm.processing ||
+                            chunkUploading
+                        "
                     >
                         <Upload class="h-4 w-4" />
                         {{
                             chunkUploading
-                                ? `جارٍ الرفع... ${uploadForm.progress?.percentage ?? 0}%`
+                                ? `جارٍ الرفع... ${uploadProgress}%`
                                 : 'رفع'
                         }}
                     </button>
                 </form>
                 <p class="mt-1.5 text-xs text-hospital-text-3">
-                    الأنواع المدعومة: صور، PDF، Word، Excel · الحد الأقصى 20
-                    ميجا
+                    الأنواع المدعومة: صور، PDF، Word، Excel · الحد الأقصى
+                    {{ MAX_UPLOAD_MB }} ميجا
                 </p>
+                <div
+                    v-if="chunkUploading"
+                    class="mt-2 h-1.5 overflow-hidden rounded-full bg-hospital-border"
+                >
+                    <div
+                        class="h-full bg-hospital-primary transition-all"
+                        :style="{ width: `${uploadProgress}%` }"
+                    />
+                </div>
             </div>
 
             <div class="flex justify-end border-t border-hospital-border pt-3">
@@ -938,7 +1107,7 @@ function goToPage(page: number) {
                     @change="onCreateFilesChange"
                 />
                 <p class="mt-1 text-xs text-hospital-text-3">
-                    صور، PDF، Word، Excel · الحد الأقصى 20 ميجا لكل ملف
+                    صور، PDF، Word، Excel · الحد الأقصى 100 ميجا لكل ملف
                 </p>
                 <p v-if="form.errors.files" class="form-error">
                     {{ form.errors.files }}
@@ -951,6 +1120,7 @@ function goToPage(page: number) {
                 <button
                     type="button"
                     class="btn-secondary"
+                    :disabled="createUploading"
                     @click="showAddModal = false"
                 >
                     إلغاء
@@ -958,9 +1128,15 @@ function goToPage(page: number) {
                 <button
                     type="submit"
                     class="btn-primary"
-                    :disabled="form.processing"
+                    :disabled="form.processing || createUploading"
                 >
-                    {{ form.processing ? 'جارٍ الحفظ...' : 'حفظ في الأرشيف' }}
+                    {{
+                        createUploading
+                            ? `جارٍ رفع المرفقات... ${createUploadStatus}`
+                            : form.processing
+                              ? 'جارٍ الحفظ...'
+                              : 'حفظ في الأرشيف'
+                    }}
                 </button>
             </div>
         </form>

@@ -4,7 +4,9 @@ namespace Modules\Accounting\Services;
 
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Modules\Accounting\Actions\PostManualTreasuryEntryAction;
 use Modules\Accounting\Actions\ReverseTreasuryEntryAction;
 use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Models\TreasuryEntry;
@@ -15,6 +17,7 @@ class TreasuryService
     public function __construct(
         private readonly TreasuryRepositoryInterface $treasuryRepository,
         private readonly ReverseTreasuryEntryAction $reverseAction,
+        private readonly PostManualTreasuryEntryAction $postManualEntry,
     ) {}
 
     public function list(array $filters = [], int $perPage = 30): LengthAwarePaginator
@@ -30,14 +33,31 @@ class TreasuryService
         ]);
     }
 
+    /**
+     * Record a manual treasury movement (receipt/payment voucher or plain
+     * manual entry) and post it to the journal against its chosen account.
+     *
+     * @param  array{type: string, description: string, amount: float|int|string, date: string, account_id: string, reference_no?: ?string, beneficiary?: ?string}  $data
+     */
+    public function recordManual(array $data): TreasuryEntry
+    {
+        return DB::transaction(function () use ($data): TreasuryEntry {
+            $entry = $this->record([...$data, 'source' => 'manual']);
+
+            $this->postManualEntry->execute($entry);
+
+            return $entry;
+        });
+    }
+
     public function findOrFail(string $id): TreasuryEntry
     {
         return $this->treasuryRepository->findOrFail($id);
     }
 
     /**
-     * Edit a manual treasury entry: reverses the original (offsetting entry,
-     * archive preserved) and records a fresh entry with the updated data.
+     * Edit a manual treasury entry: reverses the original and its journal
+     * entry (archive preserved) and records a fresh, posted entry.
      *
      * @throws ValidationException if the entry isn't an editable manual entry.
      */
@@ -45,14 +65,17 @@ class TreasuryService
     {
         $entry = $this->assertEditable($id);
 
-        $this->reverseAction->execute($entry);
+        return DB::transaction(function () use ($entry, $data): TreasuryEntry {
+            $this->reverseAction->execute($entry);
+            $this->postManualEntry->reverse($entry);
 
-        return $this->record($data);
+            return $this->recordManual($data);
+        });
     }
 
     /**
-     * Delete a manual treasury entry: reverses it via an offsetting entry
-     * instead of removing the row, preserving the movement history.
+     * Delete a manual treasury entry: reverses it and its journal entry via
+     * offsetting entries instead of removing the row.
      *
      * @throws ValidationException if the entry isn't an editable manual entry.
      */
@@ -60,12 +83,16 @@ class TreasuryService
     {
         $entry = $this->assertEditable($id);
 
-        $this->reverseAction->execute($entry);
+        DB::transaction(function () use ($entry): void {
+            $this->reverseAction->execute($entry);
+            $this->postManualEntry->reverse($entry);
+        });
     }
 
     /**
      * Treasury movement statement with a running balance, sourced directly
-     * from treasury_entries (manual entries are never posted to the journal).
+     * from treasury_entries (which also logs card/transfer movements, so it
+     * is not the same as the 1010 ledger).
      */
     public function statement(?string $from = null, ?string $to = null): array
     {

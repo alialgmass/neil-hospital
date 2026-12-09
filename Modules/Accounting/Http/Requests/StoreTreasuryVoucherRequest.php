@@ -3,16 +3,19 @@
 namespace Modules\Accounting\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Modules\Accounting\Http\Requests\Concerns\ValidatesTreasuryAccount;
 
 class StoreTreasuryVoucherRequest extends FormRequest
 {
+    use ValidatesTreasuryAccount;
+
     public function authorize(): bool
     {
         return $this->user()?->can('treasury.write') ?? false;
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
     public function rules(): array
     {
@@ -23,6 +26,7 @@ class StoreTreasuryVoucherRequest extends FormRequest
             'amount' => ['required', 'numeric', 'min:0.01'],
             'date' => ['required', 'date'],
             'reference_no' => ['nullable', 'string', 'max:50'],
+            'account_id' => $this->treasuryAccountRules(),
         ];
     }
 
@@ -32,6 +36,7 @@ class StoreTreasuryVoucherRequest extends FormRequest
     public function messages(): array
     {
         return [
+            ...$this->treasuryAccountMessages(),
             'beneficiary.required' => 'اسم الجهة مطلوب في الإيصال.',
         ];
     }

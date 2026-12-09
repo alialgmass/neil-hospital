@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
+use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
 use Modules\Doctor\Http\Requests\RecordDoctorPaymentRequest;
 use Modules\Doctor\Services\DoctorClaimsService;
@@ -15,6 +16,7 @@ class DoctorClaimsController extends Controller
     public function __construct(
         private readonly DoctorClaimsService $claimsService,
         private readonly RecordDoctorPaymentAction $recordPayment,
+        private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
     ) {}
 
     public function index(): Response
@@ -35,19 +37,28 @@ class DoctorClaimsController extends Controller
         $from = request('from');
         $to = request('to');
 
+        $claims = $doctorId ? $this->claimsService->calculateClaims($doctorId, $from, $to) : null;
+
+        if ($claims !== null) {
+            // Debt the period still has to book: offered as a zero-amount settlement when nothing is due in cash.
+            $claims['unposted_debt'] = $from && $to
+                ? $this->postDoctorDebtDeduction->unpostedDebt($doctorId, $from, $to)
+                : 0.0;
+        }
+
         return Inertia::render('doctors/Claims', [
             'summaries' => $this->claimsService->summarizeAll($from, $to),
-            'claims' => $doctorId
-                ? $this->claimsService->calculateClaims($doctorId, $from, $to)
-                : null,
+            'claims' => $claims,
             'filters' => ['doctor_id' => $doctorId, 'from' => $from, 'to' => $to],
         ]);
     }
 
     public function pay(RecordDoctorPaymentRequest $request): RedirectResponse
     {
-        $this->recordPayment->execute($request->validated(), capAtNetDue: true);
+        $payment = $this->recordPayment->execute($request->validated(), capAtNetDue: true);
 
-        return back()->with('success', 'تم تسجيل الدفعة بنجاح.');
+        return back()->with('success', (float) $payment->amount > 0
+            ? 'تم تسجيل الدفعة بنجاح.'
+            : 'تم ترحيل مديونية الطبيب عن الفترة إلى القيود (دفعة صفر).');
     }
 }

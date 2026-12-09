@@ -3,7 +3,10 @@
 namespace Tests\Feature\Accounting;
 
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Modules\Accounting\Models\Account;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Models\TreasuryEntry;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -20,6 +23,8 @@ class TreasuryEditDeleteTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->seed(AccountsSeeder::class);
 
         foreach (['treasury.view', 'treasury.write', 'treasury.edit', 'treasury.delete'] as $perm) {
             Permission::firstOrCreate(['name' => $perm, 'guard_name' => 'web']);
@@ -48,11 +53,56 @@ class TreasuryEditDeleteTest extends TestCase
         ], $attrs));
     }
 
+    private function accountId(string $code): string
+    {
+        return Account::where('code', $code)->value('id');
+    }
+
+    public function test_editing_a_posted_entry_reverses_its_journal_entry_and_posts_the_new_one(): void
+    {
+        $this->actingAs($this->admin)->post('/treasury', $this->updatePayload(['description' => 'إيداع أصلي', 'amount' => 500]))
+            ->assertSessionHasNoErrors();
+        $entry = TreasuryEntry::where('description', 'إيداع أصلي')->firstOrFail();
+        $original = JournalEntry::where('idempotency_key', "treasury_entry:{$entry->id}")->firstOrFail();
+
+        $this->actingAs($this->admin)->put("/treasury/{$entry->id}", $this->updatePayload())->assertSessionHasNoErrors();
+
+        $this->assertNotNull($original->fresh()->reversed_at);
+        $this->assertSame(1, JournalEntry::where('reversal_of_id', $original->id)->count());
+        $replacement = TreasuryEntry::where('description', 'إيداع نقدي معدَّل')->firstOrFail();
+        $this->assertEquals(700.0, (float) JournalEntry::where('idempotency_key', "treasury_entry:{$replacement->id}")->value('amount'));
+    }
+
+    public function test_deleting_a_posted_entry_reverses_its_journal_entry(): void
+    {
+        $this->actingAs($this->admin)->post('/treasury', $this->updatePayload(['type' => 'out', 'account_id' => $this->accountId('5250')]));
+        $entry = TreasuryEntry::firstOrFail();
+        $journal = JournalEntry::where('idempotency_key', "treasury_entry:{$entry->id}")->firstOrFail();
+
+        $this->actingAs($this->admin)->delete("/treasury/{$entry->id}")->assertSessionHasNoErrors();
+
+        $this->assertNotNull($journal->fresh()->reversed_at);
+        $reversal = JournalEntry::where('reversal_of_id', $journal->id)->firstOrFail();
+        $this->assertSame($journal->debit_account_id, $reversal->credit_account_id);
+        $this->assertSame($journal->credit_account_id, $reversal->debit_account_id);
+    }
+
+    public function test_legacy_entry_without_journal_entry_can_still_be_deleted(): void
+    {
+        $entry = $this->makeManualEntry();
+
+        $this->actingAs($this->admin)->delete("/treasury/{$entry->id}")->assertSessionHasNoErrors();
+
+        $this->assertNotNull($entry->fresh()->reversed_at);
+        $this->assertSame(0, JournalEntry::count());
+    }
+
     private function updatePayload(array $overrides = []): array
     {
         return array_merge([
             'type' => 'in',
             'description' => 'إيداع نقدي معدَّل',
+            'account_id' => $this->accountId('2060'),
             'amount' => 700,
             'date' => today()->toDateString(),
         ], $overrides);
@@ -69,6 +119,7 @@ class TreasuryEditDeleteTest extends TestCase
         $this->assertNotNull($entry->fresh()->reversed_at);
         $this->assertDatabaseHas((new TreasuryEntry)->getTable(), [
             'description' => 'إيداع نقدي معدَّل',
+            'account_id' => $this->accountId('2060'),
             'amount' => 700.00,
             'reversal_of_id' => null,
         ]);

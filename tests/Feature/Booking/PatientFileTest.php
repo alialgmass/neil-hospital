@@ -102,11 +102,162 @@ class PatientFileTest extends TestCase
             'chunk' => $file,
         ])->assertOk();
 
-        $this->post(route('archive.upload.complete', [$booking, $uploadId]))
-            ->assertRedirect();
+        $this->postJson(route('archive.upload.complete', [$booking, $uploadId]))
+            ->assertOk()
+            ->assertJsonStructure(['media_id']);
 
         $this->assertCount(1, $booking->fresh()->getMedia('archive-files'));
         $this->assertDatabaseMissing('archive_upload_sessions', ['id' => $uploadId]);
+    }
+
+    public function test_archive_upload_over_media_library_default_assembles_from_many_chunks(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        $this->actingAs($this->user);
+        $booking = $this->makeBooking('TST-BIG');
+
+        $chunkSize = 2 * 1024 * 1024;
+        $content = "%PDF-1.4\n".str_repeat('A', 11 * 1024 * 1024);
+        $parts = str_split($content, $chunkSize);
+
+        $uploadId = $this->postJson(route('archive.upload.init', $booking), [
+            'file_name' => 'big-report.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => strlen($content),
+            'chunk_size' => $chunkSize,
+            'total_chunks' => count($parts),
+        ])->assertOk()->json('upload_id');
+
+        foreach ($parts as $index => $part) {
+            $this->post(route('archive.upload.chunk', [$booking, $uploadId]), [
+                'index' => $index,
+                'chunk' => UploadedFile::fake()->createWithContent('big-report.pdf', $part),
+            ])->assertOk();
+        }
+
+        $this->postJson(route('archive.upload.complete', [$booking, $uploadId]))->assertOk();
+
+        $media = $booking->fresh()->getMedia('archive-files');
+        $this->assertCount(1, $media);
+        $this->assertSame(strlen($content), $media->first()->size);
+        $this->assertSame([], Storage::disk('local')->allFiles('archive-chunks'));
+    }
+
+    public function test_archive_upload_init_rejects_files_over_100_mb(): void
+    {
+        $this->actingAs($this->user);
+        $booking = $this->makeBooking('TST-HUGE');
+        $size = 100 * 1024 * 1024 + 1;
+
+        $this->postJson(route('archive.upload.init', $booking), [
+            'file_name' => 'huge.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => $size,
+            'chunk_size' => 2 * 1024 * 1024,
+            'total_chunks' => (int) ceil($size / (2 * 1024 * 1024)),
+        ])->assertUnprocessable()->assertJsonValidationErrors('file_size');
+
+        $this->assertDatabaseCount('archive_upload_sessions', 0);
+    }
+
+    public function test_archive_upload_init_rejects_unsupported_extension(): void
+    {
+        $this->actingAs($this->user);
+        $booking = $this->makeBooking('TST-EXE');
+
+        $this->postJson(route('archive.upload.init', $booking), [
+            'file_name' => 'virus.exe',
+            'mime_type' => 'application/octet-stream',
+            'file_size' => 1024,
+            'chunk_size' => 1048576,
+            'total_chunks' => 1,
+        ])->assertUnprocessable()->assertJsonValidationErrors('file_name');
+    }
+
+    public function test_archive_upload_init_rejects_inconsistent_chunk_count(): void
+    {
+        $this->actingAs($this->user);
+        $booking = $this->makeBooking('TST-COUNT');
+
+        $this->postJson(route('archive.upload.init', $booking), [
+            'file_name' => 'scan.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 3 * 1048576,
+            'chunk_size' => 1048576,
+            'total_chunks' => 1,
+        ])->assertUnprocessable();
+    }
+
+    public function test_archive_upload_complete_fails_when_chunks_are_missing(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->user);
+        $booking = $this->makeBooking('TST-MISSING');
+
+        $uploadId = $this->postJson(route('archive.upload.init', $booking), [
+            'file_name' => 'scan.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 2 * 1048576,
+            'chunk_size' => 1048576,
+            'total_chunks' => 2,
+        ])->assertOk()->json('upload_id');
+
+        $this->post(route('archive.upload.chunk', [$booking, $uploadId]), [
+            'index' => 0,
+            'chunk' => UploadedFile::fake()->create('scan.pdf', 1024),
+        ])->assertOk();
+
+        $this->postJson(route('archive.upload.complete', [$booking, $uploadId]))
+            ->assertUnprocessable();
+
+        $this->assertCount(0, $booking->fresh()->getMedia('archive-files'));
+        $this->assertDatabaseHas('archive_upload_sessions', ['id' => $uploadId]);
+    }
+
+    public function test_archive_upload_complete_cleans_up_when_assembled_size_mismatches(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->user);
+        $booking = $this->makeBooking('TST-SIZE');
+
+        $uploadId = $this->postJson(route('archive.upload.init', $booking), [
+            'file_name' => 'scan.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 5000,
+            'chunk_size' => 1048576,
+            'total_chunks' => 1,
+        ])->assertOk()->json('upload_id');
+
+        $this->post(route('archive.upload.chunk', [$booking, $uploadId]), [
+            'index' => 0,
+            'chunk' => UploadedFile::fake()->createWithContent('scan.pdf', "%PDF-1.4\nshort"),
+        ])->assertOk();
+
+        $this->postJson(route('archive.upload.complete', [$booking, $uploadId]))
+            ->assertUnprocessable();
+
+        $this->assertCount(0, $booking->fresh()->getMedia('archive-files'));
+        $this->assertDatabaseMissing('archive_upload_sessions', ['id' => $uploadId]);
+        $this->assertSame([], Storage::disk('local')->allFiles('archive-chunks'));
+    }
+
+    public function test_archive_store_flashes_the_new_booking_id_for_chunked_attachments(): void
+    {
+        $createPermission = Permission::firstOrCreate(['name' => 'archive.create', 'guard_name' => 'web']);
+        $this->user->givePermissionTo($createPermission);
+        $this->actingAs($this->user);
+
+        $response = $this->post(route('archive.store'), [
+            'patient_name' => 'مريض أرشيف',
+            'dept' => 'clinic',
+            'visit_date' => now()->toDateString(),
+        ]);
+
+        $bookingId = Booking::where('patient_name', 'مريض أرشيف')->value('id');
+        $this->assertNotNull($bookingId);
+        $response->assertRedirect(route('archive'))
+            ->assertInertiaFlash('archivedBookingId', $bookingId);
     }
 
     public function test_patient_file_exposes_full_patient_identity_fields(): void

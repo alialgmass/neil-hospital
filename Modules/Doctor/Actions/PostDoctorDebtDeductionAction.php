@@ -3,6 +3,7 @@
 namespace Modules\Doctor\Actions;
 
 use App\Enums\Department;
+use Illuminate\Database\Eloquent\Collection;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
@@ -58,23 +59,75 @@ class PostDoctorDebtDeductionAction
             $payment->period_to?->toDateString(),
         );
 
-        $remaining = $release ? 0.0 : (float) $claims['debt_deducted'];
         $date = $payment->paid_at?->toDateString() ?? today()->toDateString();
 
-        $debtCases = collect($claims['rows'])
-            ->filter(fn (array $row): bool => ($row['debt_incurred'] ?? 0) > 0)
-            ->sortBy(fn (array $row): string => (string) $row['date']);
-
-        foreach ($debtCases as $row) {
-            $target = round(min((float) $row['debt_incurred'], max(0.0, $remaining)), 2);
-            $remaining = round($remaining - $target, 2);
-
-            $booking = Booking::find($row['booking_id']);
+        foreach ($this->caseTargets($claims, $release) as $bookingId => $target) {
+            $booking = Booking::find($bookingId);
 
             if ($booking) {
                 $this->syncCase($booking, $doctor, $target, $date);
             }
         }
+    }
+
+    /**
+     * The period's debt not yet in the journal: what a payout for the period
+     * would still post. A zero-amount payout is allowed only when this is
+     * above zero (the debt ate the whole dues, so nothing is paid in cash).
+     */
+    public function unpostedDebt(string $doctorId, ?string $from, ?string $to): float
+    {
+        $claims = $this->doctorClaimsService->calculateClaims($doctorId, $from, $to);
+        $unposted = 0.0;
+
+        foreach ($this->caseTargets($claims) as $bookingId => $target) {
+            $fileNo = Booking::whereKey($bookingId)->value('file_no');
+
+            if ($fileNo !== null) {
+                $unposted += max(0.0, $target - $this->postedFor($fileNo)->sum('amount'));
+            }
+        }
+
+        return round($unposted, 2);
+    }
+
+    /**
+     * The debt to book per case (booking id => amount): the period's
+     * deduction spread over its written-off cases, oldest first.
+     *
+     * @param  array<string, mixed>  $claims  DoctorClaimsService::calculateClaims() result
+     * @return array<string, float>
+     */
+    private function caseTargets(array $claims, bool $release = false): array
+    {
+        $remaining = $release ? 0.0 : (float) $claims['debt_deducted'];
+
+        $debtCases = collect($claims['rows'])
+            ->filter(fn (array $row): bool => ($row['debt_incurred'] ?? 0) > 0)
+            ->sortBy(fn (array $row): string => (string) $row['date']);
+
+        $targets = [];
+
+        foreach ($debtCases as $row) {
+            $target = round(min((float) $row['debt_incurred'], max(0.0, $remaining)), 2);
+            $remaining = round($remaining - $target, 2);
+            $targets[(string) $row['booking_id']] = $target;
+        }
+
+        return $targets;
+    }
+
+    /**
+     * @return Collection<int, JournalEntry>
+     */
+    private function postedFor(string $fileNo): Collection
+    {
+        return JournalEntry::where('reference', $fileNo)
+            ->where('source', JournalSource::DOCTOR_PAYMENT->value)
+            ->where('idempotency_key', 'like', self::KEY_PREFIX.":{$fileNo}:%")
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->get();
     }
 
     private function syncCase(Booking $booking, Doctor $doctor, float $target, string $date): void
@@ -83,7 +136,7 @@ class PostDoctorDebtDeductionAction
             ->where('source', JournalSource::DOCTOR_PAYMENT->value)
             ->where('idempotency_key', 'like', self::KEY_PREFIX.":{$booking->file_no}:%");
 
-        $live = (clone $entries)->whereNull('reversed_at')->whereNull('reversal_of_id')->get();
+        $live = $this->postedFor($booking->file_no);
         $posted = round((float) $live->sum('amount'), 2);
 
         if ($posted === $target) {

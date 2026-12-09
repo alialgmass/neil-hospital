@@ -5,15 +5,20 @@ namespace Tests\Feature\Doctor;
 use App\Models\User;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
+use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
+use Modules\Doctor\Actions\CancelDoctorPaymentAction;
 use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\Doctor;
+use Modules\Doctor\Models\DoctorPayment;
 use Modules\Doctor\Services\DoctorClaimsService;
 use Modules\Surgery\Models\Surgery;
 use Spatie\Permission\Models\Permission;
@@ -415,6 +420,118 @@ class DoctorZeroPaymentDebtTest extends TestCase
     {
         return (float) app(DoctorClaimsService::class)
             ->calculateClaims($this->doctor->id, null, null)['doctor']['debt_balance'];
+    }
+
+    /** Written-off laser case owing the doctor's period $debt (center price). */
+    private function writeOffLaserCase(float $debt): Booking
+    {
+        $service = Service::create([
+            'name' => 'ليزر '.uniqid(), 'dept' => 'laser', 'price' => 0, 'dev_treasury_fee' => 0,
+            'one_eye_price' => $debt, 'both_eyes_price' => $debt * 2, 'center_type' => 'fixed', 'center_val' => 0,
+        ]);
+        $booking = $this->createBooking('laser', $service, $debt);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0, 'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        return $booking;
+    }
+
+    /** @param array<string, mixed> $overrides */
+    private function zeroPayout(array $overrides = []): void
+    {
+        $this->actingAs($this->user);
+
+        app(RecordDoctorPaymentAction::class)->execute([
+            'doctor_id' => $this->doctor->id,
+            'amount' => 0,
+            'period_from' => '2026-05-01',
+            'period_to' => '2026-05-31',
+            'paid_at' => '2026-06-01',
+            'method' => 'cash',
+            ...$overrides,
+        ], capAtNetDue: true);
+    }
+
+    /** The debt ate the whole dues (net due 0): a zero payout books it, with no cash leaving. */
+    public function test_zero_payout_books_debt_that_ate_the_whole_dues(): void
+    {
+        $this->earnDues(400);
+        $booking = $this->writeOffLaserCase(650);
+
+        $claims = app(DoctorClaimsService::class)->calculateClaims($this->doctor->id, '2026-05-01', '2026-05-31');
+        $this->assertEquals(0.0, $claims['net_due']);
+        $this->assertEquals(400.0, app(PostDoctorDebtDeductionAction::class)->unpostedDebt($this->doctor->id, '2026-05-01', '2026-05-31'));
+
+        $this->zeroPayout();
+
+        $this->assertSame(400.0, $this->ledgerDebt($booking, '4050'));
+        $this->assertSame(0, TreasuryEntry::where('source', 'doctor_payment')->count());
+        $this->assertEquals(0.0, app(PostDoctorDebtDeductionAction::class)->unpostedDebt($this->doctor->id, '2026-05-01', '2026-05-31'));
+    }
+
+    public function test_zero_payout_is_refused_once_the_debt_is_posted(): void
+    {
+        $this->earnDues(400);
+        $this->writeOffLaserCase(650);
+        $this->zeroPayout();
+
+        $this->expectException(ValidationException::class);
+        $this->zeroPayout();
+    }
+
+    public function test_zero_payout_is_refused_without_debt(): void
+    {
+        $this->earnDues(400);
+
+        $this->expectException(ValidationException::class);
+        $this->zeroPayout();
+    }
+
+    public function test_zero_payout_needs_a_period(): void
+    {
+        $this->earnDues(400);
+        $this->writeOffLaserCase(650);
+
+        $this->expectException(ValidationException::class);
+        $this->zeroPayout(['period_from' => null, 'period_to' => null]);
+    }
+
+    public function test_cancelling_the_zero_payout_releases_the_debt(): void
+    {
+        $this->earnDues(400);
+        $booking = $this->writeOffLaserCase(650);
+        $this->zeroPayout();
+
+        $payment = DoctorPayment::where('doctor_id', $this->doctor->id)->firstOrFail();
+        app(CancelDoctorPaymentAction::class)->execute($payment);
+
+        $this->assertSame(0.0, $this->ledgerDebt($booking, '4050'));
+    }
+
+    public function test_claims_screen_offers_the_settlement_and_pay_endpoint_accepts_zero(): void
+    {
+        foreach (['drpayments.view', 'drpayments.write'] as $permission) {
+            $this->user->givePermissionTo(Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']));
+        }
+        $this->earnDues(400);
+        $booking = $this->writeOffLaserCase(650);
+
+        $this->actingAs($this->user)
+            ->get('/dr-claims/calculate?doctor_id='.$this->doctor->id.'&from=2026-05-01&to=2026-05-31')
+            ->assertInertia(fn (Assert $page) => $page->where('claims.unposted_debt', 400));
+
+        $this->actingAs($this->user)->post('/dr-claims/pay', [
+            'doctor_id' => $this->doctor->id,
+            'amount' => 0,
+            'period_from' => '2026-05-01',
+            'period_to' => '2026-05-31',
+            'paid_at' => '2026-06-01',
+            'method' => 'cash',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(400.0, $this->ledgerDebt($booking, '4050'));
     }
 
     /** A collected clinic case earning the doctor $dues (fee switched to 100%). */

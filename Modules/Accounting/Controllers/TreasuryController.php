@@ -7,10 +7,13 @@ use App\Services\ActivityLogService;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
+use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Http\Requests\StoreTreasuryRequest;
 use Modules\Accounting\Http\Requests\StoreTreasuryVoucherRequest;
 use Modules\Accounting\Http\Requests\UpdateTreasuryRequest;
+use Modules\Accounting\Models\Account;
+use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\TreasuryService;
 
 class TreasuryController extends Controller
@@ -18,6 +21,7 @@ class TreasuryController extends Controller
     public function __construct(
         private readonly TreasuryService $treasuryService,
         private readonly ActivityLogService $activityLog,
+        private readonly JournalService $journalService,
     ) {}
 
     public function index(): Response
@@ -29,12 +33,20 @@ class TreasuryController extends Controller
             'balance' => $this->treasuryService->balance(),
             'todayNet' => $this->treasuryService->todayNet(),
             'filters' => $filters,
+            'accounts' => $this->journalService->accounts()
+                ->reject(fn (Account $account): bool => $account->code === AccountCode::CASH->value)
+                ->map(fn (Account $account): array => [
+                    'id' => $account->id,
+                    'code' => $account->code,
+                    'name' => $account->name,
+                ])
+                ->values(),
         ]);
     }
 
     public function store(StoreTreasuryRequest $request): RedirectResponse
     {
-        $entry = $this->treasuryService->record($request->validated());
+        $entry = $this->treasuryService->recordManual($request->validated());
 
         $this->activityLog->log(
             action: 'treasury_entry',
@@ -52,10 +64,7 @@ class TreasuryController extends Controller
      */
     public function storeVoucher(StoreTreasuryVoucherRequest $request): RedirectResponse
     {
-        $entry = $this->treasuryService->record([
-            ...$request->validated(),
-            'source' => 'manual',
-        ]);
+        $entry = $this->treasuryService->recordManual($request->validated());
 
         $title = $entry->type === TreasuryType::In ? 'إيصال استلام' : 'إيصال صرف';
 
@@ -103,7 +112,7 @@ class TreasuryController extends Controller
      */
     public function voucher(string $id): Response
     {
-        $entry = $this->treasuryService->findOrFail($id)->load('creator:id,name');
+        $entry = $this->treasuryService->findOrFail($id)->load(['creator:id,name', 'account:id,code,name']);
 
         return Inertia::render('treasury/Voucher', [
             'voucher' => [
@@ -116,6 +125,7 @@ class TreasuryController extends Controller
                 'date' => $entry->date->toDateString(),
                 'description' => $entry->description,
                 'reference_no' => $entry->reference_no,
+                'account' => $entry->account ? "{$entry->account->code} — {$entry->account->name}" : null,
                 'created_by' => $entry->creator?->name,
                 'is_reversed' => $entry->reversed_at !== null,
             ],

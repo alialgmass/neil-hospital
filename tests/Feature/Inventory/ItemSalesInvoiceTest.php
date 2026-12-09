@@ -140,6 +140,70 @@ class ItemSalesInvoiceTest extends TestCase
         $this->assertSame(65.0, (float) $treasury->amount);
     }
 
+    /** An invoice issued before sales posted to the journal: no entries, no treasury row. */
+    private function makeUnpostedInvoice(): ItemSalesInvoice
+    {
+        $drops = $this->makeItem('قطرة', 10, 20, 30);
+
+        $invoice = ItemSalesInvoice::create([
+            'invoice_no' => 'SAL-2026-00077',
+            'invoice_date' => '2026-09-15',
+            'customer_name' => 'عميل قديم',
+            'pay_method' => 'cash',
+            'subtotal' => 60,
+            'discount' => 0,
+            'total' => 60,
+            'cost_total' => 40,
+        ]);
+        $invoice->items()->create([
+            'item_id' => $drops->id, 'item_name' => 'قطرة', 'qty' => 2,
+            'unit_price' => 30, 'unit_cost' => 20, 'line_total' => 60,
+        ]);
+
+        return $invoice;
+    }
+
+    public function test_backfill_dry_run_lists_unposted_invoices_without_posting(): void
+    {
+        $this->makeUnpostedInvoice();
+
+        $this->artisan('accounting:post-item-sales', ['--dry-run' => true])
+            ->expectsOutputToContain('SAL-2026-00077')
+            ->assertSuccessful();
+
+        $this->assertSame(0, JournalEntry::count());
+        $this->assertSame(0, TreasuryEntry::count());
+    }
+
+    public function test_backfill_posts_unposted_invoices_once_on_their_date(): void
+    {
+        $this->makeUnpostedInvoice();
+
+        $this->artisan('accounting:post-item-sales')->assertSuccessful();
+        $this->artisan('accounting:post-item-sales')->assertSuccessful();
+
+        $this->assertSame(2, JournalEntry::where('source', JournalSource::ITEM_SALE)->count());
+        $this->assertSame(['2026-09-15'], JournalEntry::pluck('date')->map(fn ($date) => $date->toDateString())->unique()->values()->all());
+        $this->assertSame(60.0, $this->accountBalance('4210'));
+        $this->assertSame(-40.0, $this->accountBalance('1051'));
+        $this->assertSame(1, TreasuryEntry::count());
+    }
+
+    public function test_backfill_skips_posted_invoices_and_keeps_their_treasury_row_single(): void
+    {
+        $drops = $this->makeItem('قطرة', 10, 20, 30);
+        $this->actingAs($this->storeKeeper)->post('/item-sales', $this->payload([
+            ['item_id' => $drops->id, 'qty' => 1, 'unit_price' => 30],
+        ]))->assertSessionHasNoErrors();
+
+        $this->artisan('accounting:post-item-sales')
+            ->expectsOutputToContain('0 فاتورة')
+            ->assertSuccessful();
+
+        $this->assertSame(2, JournalEntry::count());
+        $this->assertSame(1, TreasuryEntry::count());
+    }
+
     public function test_a_sale_shows_in_the_store_movement_log_and_the_revenue_report(): void
     {
         $drops = $this->makeItem('قطرة', 10, 20, 30);

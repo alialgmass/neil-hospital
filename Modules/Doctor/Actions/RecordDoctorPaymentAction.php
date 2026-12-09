@@ -41,6 +41,12 @@ class RecordDoctorPaymentAction
                 }
             }
 
+            $isDebtSettlement = round((float) $data['amount'], 2) <= 0;
+
+            if ($isDebtSettlement) {
+                $this->ensureUnpostedDebt($doctor, $data);
+            }
+
             if ($capAtNetDue) {
                 $this->ensureWithinNetDue($doctor, $data);
             }
@@ -60,11 +66,36 @@ class RecordDoctorPaymentAction
                 action: 'payment',
                 module: 'doctor',
                 recordId: $payment->id,
-                description: "صرف مستحقات للدكتور {$doctor->name}: {$payment->amount} ج",
+                description: $isDebtSettlement
+                    ? "تسوية مديونية (دفعة صفر) للدكتور {$doctor->name} عن الفترة {$payment->period_from?->toDateString()} — {$payment->period_to?->toDateString()}"
+                    : "صرف مستحقات للدكتور {$doctor->name}: {$payment->amount} ج",
             );
 
             return $payment;
         });
+    }
+
+    /**
+     * A zero-amount payout only books the period's debt (when the debt ate
+     * the whole dues): it needs a period that still has debt to post.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws ValidationException
+     */
+    private function ensureUnpostedDebt(Doctor $doctor, array $data): void
+    {
+        if (empty($data['period_from']) || empty($data['period_to'])) {
+            throw ValidationException::withMessages([
+                'amount' => 'دفعة الصفر (تسوية المديونية) تحتاج تحديد الفترة من/إلى.',
+            ]);
+        }
+
+        if ($this->postDoctorDebtDeduction->unpostedDebt($doctor->id, $data['period_from'], $data['period_to']) <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => 'لا توجد مديونية غير مرحّلة لهذه الفترة — المبلغ يجب أن يكون أكبر من صفر.',
+            ]);
+        }
     }
 
     /**

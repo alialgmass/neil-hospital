@@ -93,6 +93,8 @@ interface Claims {
     total_claims: number;
     paid_amount: number;
     net_due: number;
+    /** Period debt not yet in the journal (offered as a zero-amount settlement). */
+    unposted_debt?: number;
     rows: ClaimRow[];
     payments: PaymentRecord[];
 }
@@ -235,6 +237,28 @@ function openPay(summary?: DoctorSummary) {
         payForm.period_from = fromFilter.value;
         payForm.period_to = toFilter.value;
     }
+
+    showPay.value = true;
+}
+
+/**
+ * The debt ate the whole period's dues: record a zero-amount payout so the
+ * debt is booked to the journal (no cash leaves the treasury).
+ */
+function settleDebt() {
+    if (!canPay.value || !props.claims) {
+        return;
+    }
+
+    payForm.request_id = crypto.randomUUID();
+    payForm.clearErrors();
+    payForm.doctor_id = props.claims.doctor.id;
+    payForm.amount = 0;
+    payForm.period_from = props.claims.period_from;
+    payForm.period_to = props.claims.period_to;
+    payForm.method = 'cash';
+    payForm.notes = 'تسوية مديونية — المديونية استغرقت مستحقات الفترة';
+    payForm.paid_at = new Date().toISOString().slice(0, 10);
 
     showPay.value = true;
 }
@@ -716,7 +740,8 @@ function printInvoice() {
                         {{ fmt(claims.doctor.debt_balance ?? 0) }} ج
                     </p>
                     <p class="mt-0.5 text-[11px] text-hospital-text-2">
-                        يُخصم من مستحقات هذه الفترة عند الصرف، ويبدأ من جديد بعدها.
+                        يُخصم من مستحقات هذه الفترة عند الصرف، ويبدأ من جديد
+                        بعدها.
                     </p>
                 </div>
 
@@ -1068,6 +1093,25 @@ function printInvoice() {
                             <CreditCard class="h-4 w-4" />
                             تسجيل دفعة ({{ fmt(claims.net_due) }})
                         </button>
+                        <button
+                            v-if="
+                                claims.net_due <= 0 &&
+                                (claims.unposted_debt ?? 0) > 0
+                            "
+                            class="flex items-center gap-1.5 rounded-lg bg-hospital-warning px-4 py-2 text-sm font-medium text-white hover:bg-hospital-warning/90 disabled:cursor-not-allowed disabled:opacity-50"
+                            :disabled="!canPay || payForm.processing"
+                            :title="
+                                canPay
+                                    ? 'ترحيل مديونية الطبيب إلى القيود بدون صرف نقدية'
+                                    : NO_PERMISSION_TITLE
+                            "
+                            @click="settleDebt()"
+                        >
+                            <CreditCard class="h-4 w-4" />
+                            تسوية المديونية ({{
+                                fmt(claims.unposted_debt ?? 0)
+                            }})
+                        </button>
                     </div>
                 </div>
             </div>
@@ -1376,7 +1420,7 @@ function printInvoice() {
                     <input
                         v-model.number="payForm.amount"
                         type="number"
-                        min="0.01"
+                        min="0"
                         step="0.01"
                         class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none"
                     />
@@ -1457,7 +1501,9 @@ function printInvoice() {
                         <div class="ph-hospital-name">
                             {{ hospitalName }}
                         </div>
-                        <div class="ph-hospital-sub">{{ hospitalSpecialty }}</div>
+                        <div class="ph-hospital-sub">
+                            {{ hospitalSpecialty }}
+                        </div>
                     </div>
                 </div>
                 <div class="ph-doc-center">

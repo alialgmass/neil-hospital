@@ -10,13 +10,14 @@ use Laravel\Ai\Contracts\Approvable;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
 use Modules\Accounting\Enums\TreasuryType;
+use Modules\Accounting\Http\Requests\Concerns\ValidatesTreasuryAccount;
 use Modules\Accounting\Services\TreasuryService;
 use Stringable;
 use Throwable;
 
 class CreateTreasuryEntry implements Approvable, RequiresPermission, Tool
 {
-    use AuthorizesTool, InteractsWithApprovals;
+    use AuthorizesTool, InteractsWithApprovals, ValidatesTreasuryAccount;
 
     public function __construct()
     {
@@ -46,18 +47,18 @@ class CreateTreasuryEntry implements Approvable, RequiresPermission, Tool
             'date' => ['nullable', 'date_format:Y-m-d'],
             'reference_no' => ['nullable', 'string', 'max:100'],
             'beneficiary' => ['nullable', 'string', 'max:255'],
-            'account_id' => ['nullable', 'string', 'exists:accounts,id'],
+            'account_id' => $this->treasuryAccountRules(),
         ]);
 
         try {
-            $entry = app(TreasuryService::class)->record([
+            $entry = app(TreasuryService::class)->recordManual([
                 'type' => $data['type'],
                 'description' => $data['description'],
                 'amount' => $data['amount'],
                 'date' => $data['date'] ?? today()->toDateString(),
                 'reference_no' => $data['reference_no'] ?? null,
                 'beneficiary' => $data['beneficiary'] ?? null,
-                'account_id' => $data['account_id'] ?? null,
+                'account_id' => $data['account_id'],
             ]);
         } catch (Throwable $e) {
             return $this->failed($e);
@@ -82,7 +83,7 @@ class CreateTreasuryEntry implements Approvable, RequiresPermission, Tool
             'date' => $schema->string()->nullable()->description('Movement date (YYYY-MM-DD). Defaults to today.'),
             'reference_no' => $schema->string()->nullable(),
             'beneficiary' => $schema->string()->nullable(),
-            'account_id' => $schema->string()->nullable()->description('Ledger account ULID, if applicable.'),
+            'account_id' => $schema->string()->required()->description('ULID of the postable ledger account the money posts against (contra to cash 1010): receipt = Dr cash / Cr this account, payment = Dr this account / Cr cash. Find it with list_options.'),
         ];
     }
 }
