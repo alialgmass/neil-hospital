@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { PlusCircle } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
 import {
@@ -123,8 +123,79 @@ function openAdd() {
     showAdd.value = true;
 }
 
+// The doctor's net due for the chosen period: a payout may not exceed it.
+const netDue = ref<number | null>(null);
+const unpostedDebt = ref(0);
+const loadingNetDue = ref(false);
+let netDueRequest = 0;
+
+async function loadNetDue() {
+    netDue.value = null;
+    unpostedDebt.value = 0;
+
+    if (!addForm.doctor_id) {
+        return;
+    }
+
+    const requestNo = ++netDueRequest;
+    const params = new URLSearchParams({ doctor_id: addForm.doctor_id });
+
+    if (addForm.period_from) {
+        params.set('from', addForm.period_from);
+    }
+
+    if (addForm.period_to) {
+        params.set('to', addForm.period_to);
+    }
+
+    loadingNetDue.value = true;
+
+    try {
+        const response = await fetch(`/dr-claims/net-due?${params}`, {
+            headers: { Accept: 'application/json' },
+        });
+
+        if (response.ok && requestNo === netDueRequest) {
+            const body = await response.json();
+            netDue.value = Number(body.net_due);
+            unpostedDebt.value = Number(body.unposted_debt);
+        }
+    } finally {
+        if (requestNo === netDueRequest) {
+            loadingNetDue.value = false;
+        }
+    }
+}
+
+watch(
+    () => [addForm.doctor_id, addForm.period_from, addForm.period_to],
+    loadNetDue,
+);
+
+const amountError = computed(() => {
+    const amount = Number(addForm.amount);
+
+    if (
+        netDue.value === null ||
+        addForm.amount === '' ||
+        Number.isNaN(amount)
+    ) {
+        return null;
+    }
+
+    if (amount > netDue.value + 0.001) {
+        return `المبلغ أكبر من صافي المستحق للطبيب عن الفترة (${fmt(netDue.value)} ج). لا يمكن صرف أكثر من المستحق.`;
+    }
+
+    if (amount <= 0 && unpostedDebt.value <= 0) {
+        return 'المبلغ يجب أن يكون أكبر من صفر (لا توجد مديونية غير مرحّلة لتسويتها).';
+    }
+
+    return null;
+});
+
 function submitAdd() {
-    if (!canPay.value) {
+    if (!canPay.value || amountError.value) {
         return;
     }
 
@@ -281,11 +352,29 @@ function fmt(n: number) {
                         v-model.number="addForm.amount"
                         type="number"
                         min="0"
+                        :max="netDue ?? undefined"
                         step="0.01"
                         class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none"
+                        :class="{ 'border-hospital-danger': amountError }"
                     />
                     <p
-                        v-if="addForm.errors.amount"
+                        v-if="addForm.doctor_id"
+                        class="mt-1 text-xs text-hospital-text-3"
+                    >
+                        {{
+                            loadingNetDue || netDue === null
+                                ? 'جارٍ حساب صافي المستحق...'
+                                : `صافي المستحق عن الفترة: ${fmt(netDue)} ج`
+                        }}
+                    </p>
+                    <p
+                        v-if="amountError"
+                        class="mt-1 text-xs text-hospital-danger"
+                    >
+                        {{ amountError }}
+                    </p>
+                    <p
+                        v-else-if="addForm.errors.amount"
                         class="mt-1 text-xs text-hospital-danger"
                     >
                         {{ addForm.errors.amount }}
@@ -334,7 +423,12 @@ function fmt(n: number) {
                 </button>
                 <button
                     type="submit"
-                    :disabled="addForm.processing || !canPay"
+                    :disabled="
+                        addForm.processing ||
+                        !canPay ||
+                        !!amountError ||
+                        loadingNetDue
+                    "
                     class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                     :title="canPay ? undefined : NO_PERMISSION_TITLE"
                 >

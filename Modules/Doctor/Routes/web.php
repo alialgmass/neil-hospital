@@ -47,6 +47,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->middleware('can:drpayments.view')
             ->name('calculate');
 
+        Route::get('/net-due', [DoctorClaimsController::class, 'netDue'])
+            ->middleware('can:drpayments.view')
+            ->name('net-due');
+
         Route::post('/pay', [DoctorClaimsController::class, 'pay'])
             ->middleware('can:drpayments.write')
             ->name('pay');

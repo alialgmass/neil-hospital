@@ -628,14 +628,6 @@ class DoctorClaimsService
             });
     }
 
-    public function recordPayment(array $data): DoctorPayment
-    {
-        return DoctorPayment::create([
-            ...$data,
-            'created_by' => auth()->id(),
-        ]);
-    }
-
     public function summarizeAll(?string $from, ?string $to): array
     {
         return Doctor::where('is_active', true)

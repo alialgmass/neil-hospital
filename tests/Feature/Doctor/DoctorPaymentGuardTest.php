@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Doctor;
 
+use App\Ai\Tools\RecordDoctorPayment;
 use App\Models\User;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Laravel\Ai\Tools\Request;
 use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
@@ -98,6 +100,50 @@ class DoctorPaymentGuardTest extends TestCase
         $this->assertSame(0, DoctorPayment::count());
         $this->assertSame(0, JournalEntry::where('source', 'doctor_payment')->count());
         $this->assertEquals(200.0, $this->netDue());
+    }
+
+    public function test_a_payout_of_exactly_the_net_due_is_accepted(): void
+    {
+        $this->bookPaidCase(today()->toDateString());
+
+        $this->pay(200)->assertSessionHasNoErrors();
+
+        $this->assertEquals(0.0, $this->netDue());
+    }
+
+    public function test_the_ai_tool_refuses_a_payout_above_the_net_due(): void
+    {
+        $this->bookPaidCase(today()->toDateString());
+        $this->actingAs($this->user);
+
+        $result = json_decode((string) (new RecordDoctorPayment)->handle(new Request([
+            'doctor_id' => $this->doctor->id,
+            'amount' => 250,
+            'method' => 'cash',
+        ])), true);
+
+        $this->assertArrayHasKey('error', $result);
+        $this->assertSame(0, DoctorPayment::count());
+    }
+
+    public function test_net_due_endpoint_returns_what_the_pay_forms_cap_at(): void
+    {
+        $this->bookPaidCase(today()->toDateString());
+        $this->pay(50)->assertSessionHasNoErrors();
+
+        $this->actingAs($this->user)
+            ->getJson('/dr-claims/net-due?doctor_id='.$this->doctor->id)
+            ->assertOk()
+            ->assertJson(['net_due' => 150, 'unposted_debt' => 0]);
+    }
+
+    public function test_net_due_endpoint_validates_and_needs_permission(): void
+    {
+        $this->actingAs($this->user)->getJson('/dr-claims/net-due')->assertUnprocessable();
+
+        $this->actingAs(User::factory()->create())
+            ->getJson('/dr-claims/net-due?doctor_id='.$this->doctor->id)
+            ->assertForbidden();
     }
 
     public function test_the_same_payout_entered_twice_is_refused_once_the_dues_are_paid(): void

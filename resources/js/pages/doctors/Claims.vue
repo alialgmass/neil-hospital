@@ -217,6 +217,28 @@ const payForm = useForm({
     request_id: '',
 });
 
+// The opened period's net due: a payout may not exceed it (the server enforces it too).
+const payNetDue = ref<number | null>(null);
+const payUnpostedDebt = ref(0);
+
+const payAmountError = computed(() => {
+    const amount = Number(payForm.amount);
+
+    if (payNetDue.value === null || Number.isNaN(amount)) {
+        return null;
+    }
+
+    if (amount > payNetDue.value + 0.001) {
+        return `المبلغ أكبر من صافي المستحق للطبيب عن الفترة (${fmt(payNetDue.value)} ج). لا يمكن صرف أكثر من المستحق.`;
+    }
+
+    if (amount <= 0 && payUnpostedDebt.value <= 0) {
+        return 'المبلغ يجب أن يكون أكبر من صفر.';
+    }
+
+    return null;
+});
+
 function openPay(summary?: DoctorSummary) {
     if (!canPay.value) {
         return;
@@ -229,11 +251,15 @@ function openPay(summary?: DoctorSummary) {
     if (props.claims) {
         payForm.doctor_id = props.claims.doctor.id;
         payForm.amount = props.claims.net_due;
+        payNetDue.value = props.claims.net_due;
+        payUnpostedDebt.value = props.claims.unposted_debt ?? 0;
         payForm.period_from = props.claims.period_from;
         payForm.period_to = props.claims.period_to;
     } else if (summary) {
         payForm.doctor_id = summary.doctor.id;
         payForm.amount = summary.net_due;
+        payNetDue.value = summary.net_due;
+        payUnpostedDebt.value = 0;
         payForm.period_from = fromFilter.value;
         payForm.period_to = toFilter.value;
     }
@@ -254,6 +280,8 @@ function settleDebt() {
     payForm.clearErrors();
     payForm.doctor_id = props.claims.doctor.id;
     payForm.amount = 0;
+    payNetDue.value = props.claims.net_due;
+    payUnpostedDebt.value = props.claims.unposted_debt ?? 0;
     payForm.period_from = props.claims.period_from;
     payForm.period_to = props.claims.period_to;
     payForm.method = 'cash';
@@ -264,7 +292,7 @@ function settleDebt() {
 }
 
 function submitPay() {
-    if (!canPay.value) {
+    if (!canPay.value || payAmountError.value) {
         return;
     }
 
@@ -1421,11 +1449,25 @@ function printInvoice() {
                         v-model.number="payForm.amount"
                         type="number"
                         min="0"
+                        :max="payNetDue ?? undefined"
                         step="0.01"
                         class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none"
+                        :class="{ 'border-hospital-danger': payAmountError }"
                     />
                     <p
-                        v-if="payForm.errors.amount"
+                        v-if="payNetDue !== null"
+                        class="mt-1 text-xs text-hospital-text-3"
+                    >
+                        صافي المستحق عن الفترة: {{ fmt(payNetDue) }} ج
+                    </p>
+                    <p
+                        v-if="payAmountError"
+                        class="mt-1 text-xs text-hospital-danger"
+                    >
+                        {{ payAmountError }}
+                    </p>
+                    <p
+                        v-else-if="payForm.errors.amount"
                         class="mt-1 text-xs text-hospital-danger"
                     >
                         {{ payForm.errors.amount }}
@@ -1480,7 +1522,9 @@ function printInvoice() {
                 </button>
                 <button
                     type="submit"
-                    :disabled="payForm.processing || !canPay"
+                    :disabled="
+                        payForm.processing || !canPay || !!payAmountError
+                    "
                     class="rounded-lg bg-hospital-success px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                     :title="canPay ? undefined : NO_PERMISSION_TITLE"
                 >
