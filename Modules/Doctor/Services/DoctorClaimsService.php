@@ -6,6 +6,7 @@ use App\Enums\Department;
 use App\Enums\EyeSide;
 use BackedEnum;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Booking\Enums\PayMethod;
@@ -357,7 +358,7 @@ class DoctorClaimsService
      * These are owed in full whatever price was agreed with the patient (a
      * surgery booked at 0 still consumed its supplies); whatever was already
      * collected is netted off. The development-fund fee is never part of it:
-     * the fund is carved out of the center's revenue, not the doctor's share.
+     * it was never collected, so it is nobody's debt.
      * Departments without a rule of their own (clinic/labs) and services with
      * no configured center price keep the legacy rule: what is still
      * outstanding, less the development-fund fee (never collected either).
@@ -568,9 +569,7 @@ class DoctorClaimsService
         $debtDeducted = round(min($grossTotal, $periodDebt), 2);
         $total = round($grossTotal - $debtDeducted, 2);
 
-        $paymentRecords = DoctorPayment::where('doctor_id', $doctor->id)
-            ->when($from, fn ($q) => $q->whereDate('paid_at', '>=', $from))
-            ->when($to, fn ($q) => $q->whereDate('paid_at', '<=', $to))
+        $paymentRecords = $this->paymentsForPeriod($doctor->id, $from, $to)
             ->orderByDesc('paid_at')
             ->get(['id', 'amount', 'paid_at', 'method', 'notes']);
 
@@ -599,6 +598,34 @@ class DoctorClaimsService
                 'notes' => $p->notes,
             ])->values()->toArray(),
         ];
+    }
+
+    /**
+     * The payouts that count against a period's dues: a payout made for a
+     * stated period counts against that period, whenever it was paid (paying
+     * November in December still settles November); one with no period
+     * counts by its payment date.
+     *
+     * @return Builder<DoctorPayment>
+     */
+    public function paymentsForPeriod(string $doctorId, ?string $from, ?string $to): Builder
+    {
+        return DoctorPayment::query()
+            ->where('doctor_id', $doctorId)
+            ->where(function (Builder $query) use ($from, $to): void {
+                $query
+                    ->where(function (Builder $stated) use ($from, $to): void {
+                        $stated->whereNotNull('period_from')
+                            ->whereNotNull('period_to')
+                            ->when($from, fn (Builder $q) => $q->whereDate('period_from', '>=', $from))
+                            ->when($to, fn (Builder $q) => $q->whereDate('period_to', '<=', $to));
+                    })
+                    ->orWhere(function (Builder $unstated) use ($from, $to): void {
+                        $unstated->where(fn (Builder $q) => $q->whereNull('period_from')->orWhereNull('period_to'))
+                            ->when($from, fn (Builder $q) => $q->whereDate('paid_at', '>=', $from))
+                            ->when($to, fn (Builder $q) => $q->whereDate('paid_at', '<=', $to));
+                    });
+            });
     }
 
     public function recordPayment(array $data): DoctorPayment

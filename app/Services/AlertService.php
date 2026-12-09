@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\Cache;
+use Modules\Accounting\Services\GuideConformanceService;
 use Modules\Booking\Models\Booking;
 use Modules\Inventory\Models\InventoryItem;
 
@@ -14,7 +16,7 @@ class AlertService
     {
         return [
             'inventory' => $this->getLowStockAlerts(),
-            'finance' => $this->getUnpaidBookingAlerts(),
+            'finance' => [...$this->getLedgerIntegrityAlerts(), ...$this->getUnpaidBookingAlerts()],
         ];
     }
 
@@ -44,6 +46,24 @@ class AlertService
                 'level' => 'warning',
             ])
             ->toArray();
+    }
+
+    /**
+     * The daily ledger integrity check's failures (accounting:verify-guide).
+     */
+    private function getLedgerIntegrityAlerts(): array
+    {
+        $lastRun = Cache::get(GuideConformanceService::FAILURES_CACHE_KEY);
+
+        return collect($lastRun['failed'] ?? [])
+            ->map(fn (string $label) => [
+                'type' => 'ledger_integrity',
+                'title' => 'فحص سلامة الحسابات',
+                'message' => "فشل الفحص: {$label} (آخر فحص {$lastRun['checked_at']}) — شغّل accounting:verify-guide للتفاصيل",
+                'level' => 'danger',
+            ])
+            ->values()
+            ->all();
     }
 
     /**

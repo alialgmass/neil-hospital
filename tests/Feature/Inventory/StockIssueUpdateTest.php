@@ -96,6 +96,49 @@ class StockIssueUpdateTest extends TestCase
         $this->assertSame(1, JournalEntry::where('source', JournalSource::REVERSAL)->count());
     }
 
+    public function test_a_cost_typed_in_the_form_is_ignored_on_issue(): void
+    {
+        $item = $this->makeItem('قطرة', 10, 5);
+        $this->actingAs($this->storeKeeper);
+
+        $permit = app(IssueStockPermitAction::class)->execute(
+            ['department' => 'surgery', 'reason' => 'استهلاك', 'notes' => null],
+            [['item_id' => $item->id, 'item_name' => $item->name, 'qty' => 2, 'unit_cost' => 999]],
+        );
+
+        $this->assertSame(5.0, (float) $permit->items()->sole()->unit_cost);
+        $this->assertSame(10.0, $this->activeSuppliesUsedTotal());
+    }
+
+    public function test_an_edit_reposts_at_the_issued_cost_and_reverses_on_the_permits_date(): void
+    {
+        $item = $this->makeItem('قطن طبي', 10, 5);
+
+        $this->travelTo(today()->subDays(10));
+        $permit = $this->issuePermit($item, 4);
+        $this->travelBack();
+
+        // The item's cost moved since the permit was issued.
+        $item->update(['unit_cost' => 8]);
+
+        $this->actingAs($this->storeKeeper)
+            ->put("/stock-issue/{$permit->id}", [
+                'department' => 'surgery',
+                'reason' => 'تعديل',
+                'items' => [['item_id' => $item->id, 'item_name' => $item->name, 'qty' => 4, 'unit_cost' => 999]],
+            ])
+            ->assertSessionHasNoErrors();
+
+        $original = JournalEntry::where('source', JournalSource::SUPPLIES_USED)->whereNotNull('reversed_at')->sole();
+        $reversal = JournalEntry::where('reversal_of_id', $original->id)->sole();
+        $repost = JournalEntry::where('source', JournalSource::SUPPLIES_USED)->whereNull('reversed_at')->sole();
+
+        $this->assertSame($original->date->toDateString(), $reversal->date->toDateString());
+        $this->assertSame($original->date->toDateString(), $repost->date->toDateString());
+        $this->assertEquals((float) $original->amount, (float) $repost->amount);
+        $this->assertSame(20.0, $this->activeSuppliesUsedTotal());
+    }
+
     public function test_replacing_item_returns_old_item_to_stock(): void
     {
         $cotton = $this->makeItem('قطن طبي');

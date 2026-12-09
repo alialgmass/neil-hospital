@@ -9,6 +9,9 @@ use Modules\Admin\Enums\SystemModule;
 
 class DashboardService
 {
+    /** The revenue row of items sold from the store (4210), beside the departments' rows. */
+    public const ITEM_SALES_ROW = 'item_sales';
+
     public function todayStats(): array
     {
         $today = today()->toDateString();
@@ -28,15 +31,28 @@ class DashboardService
         $from = $from ?? today()->startOfMonth()->toDateString();
         $to = $to ?? today()->toDateString();
 
-        return DB::table('bookings')
+        $rows = DB::table('bookings')
             ->select('dept', DB::raw('COUNT(*) as cases'), DB::raw('SUM(price) as revenue'))
             ->where('pay_status', '!=', 'unpaid')
             ->whereBetween('visit_date', [$from, $to])
             ->whereIn('dept', SystemModule::enabledDeptValues())
             ->groupBy('dept')
-            ->orderByDesc('revenue')
-            ->get()
-            ->toArray();
+            ->get();
+
+        $itemSales = DB::table('item_sales_invoices')
+            ->whereBetween('invoice_date', [$from, $to])
+            ->selectRaw('COUNT(*) as cases, COALESCE(SUM(total), 0) as revenue')
+            ->first();
+
+        if ((int) $itemSales->cases > 0) {
+            $rows->push((object) [
+                'dept' => self::ITEM_SALES_ROW,
+                'cases' => (int) $itemSales->cases,
+                'revenue' => (float) $itemSales->revenue,
+            ]);
+        }
+
+        return $rows->sortByDesc(fn (object $row): float => (float) $row->revenue)->values()->all();
     }
 
     public function revenueByDoctor(?string $from = null, ?string $to = null): array

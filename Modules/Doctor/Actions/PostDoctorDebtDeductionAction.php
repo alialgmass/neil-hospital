@@ -41,7 +41,10 @@ class PostDoctorDebtDeductionAction
         private readonly BookingRevenueAccount $bookingRevenueAccount,
     ) {}
 
-    public function execute(DoctorPayment $payment): void
+    /**
+     * @param  bool  $release  the period's last payout was cancelled: take back what it deducted
+     */
+    public function execute(DoctorPayment $payment, bool $release = false): void
     {
         $doctor = Doctor::find($payment->doctor_id);
 
@@ -55,7 +58,7 @@ class PostDoctorDebtDeductionAction
             $payment->period_to?->toDateString(),
         );
 
-        $remaining = (float) $claims['debt_deducted'];
+        $remaining = $release ? 0.0 : (float) $claims['debt_deducted'];
         $date = $payment->paid_at?->toDateString() ?? today()->toDateString();
 
         $debtCases = collect($claims['rows'])

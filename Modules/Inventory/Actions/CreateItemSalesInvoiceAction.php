@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostItemSaleAction;
 use Modules\Admin\Services\ActivityLogService;
+use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
 
@@ -18,6 +19,7 @@ class CreateItemSalesInvoiceAction
     public function __construct(
         private readonly ActivityLogService $activityLogService,
         private readonly AutoPostItemSaleAction $autoPost,
+        private readonly RecordStockMovementAction $recordStockMovement,
     ) {}
 
     /**
@@ -76,7 +78,25 @@ class CreateItemSalesInvoiceAction
 
             foreach ($lines as $line) {
                 $invoice->items()->create($line);
-                InventoryItem::whereKey($line['item_id'])->decrement('quantity', $line['qty']);
+
+                $inventoryItem = InventoryItem::findOrFail($line['item_id']);
+                $inventoryItem->decrement('quantity', $line['qty']);
+
+                // The sale shows in the store's movement log like any other stock out.
+                $this->recordStockMovement->execute(
+                    item: $inventoryItem,
+                    type: StockMovementType::Sale,
+                    qty: $line['qty'],
+                    unitCost: $line['unit_cost'],
+                    reference: $invoice,
+                    voucherNo: $invoice->invoice_no,
+                    extra: [
+                        'department' => $invoice->department,
+                        'patient_name' => $invoice->customer_name,
+                        'file_no' => $invoice->file_no,
+                        'date' => $invoice->invoice_date->toDateString(),
+                    ],
+                );
             }
 
             $this->autoPost->execute($invoice->load('items'));

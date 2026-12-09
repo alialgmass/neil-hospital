@@ -212,12 +212,17 @@ const payForm = useForm({
     paid_at: new Date().toISOString().slice(0, 10),
     method: 'cash' as 'cash' | 'transfer',
     notes: '',
+    request_id: '',
 });
 
 function openPay(summary?: DoctorSummary) {
     if (!canPay.value) {
         return;
     }
+
+    // One id per opened form: a double submit records the payout once.
+    payForm.request_id = crypto.randomUUID();
+    payForm.clearErrors();
 
     if (props.claims) {
         payForm.doctor_id = props.claims.doctor.id;

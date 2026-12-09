@@ -15,6 +15,7 @@ enum StockMovementType: string
     case ExchangeIn = 'exchange_in';
     case Surplus = 'surplus';
     case Shortage = 'shortage';
+    case Sale = 'sale';
 
     public function label(): string
     {
@@ -30,6 +31,7 @@ enum StockMovementType: string
             self::ExchangeIn => 'استبدال داخل',
             self::Surplus => 'زيادة جرد',
             self::Shortage => 'عجز / تالف',
+            self::Sale => 'بيع أصناف',
         };
     }
 

@@ -67,6 +67,11 @@ class IssueStockPermitAction
             ]);
 
             foreach ($items as $item) {
+                // Issued at the item's own cost, never a cost typed in the form.
+                if (! empty($item['item_id'])) {
+                    $item['unit_cost'] = (float) InventoryItem::whereKey($item['item_id'])->value('unit_cost');
+                }
+
                 $permitItem = $permit->items()->create($item);
 
                 if (! empty($item['item_id'])) {

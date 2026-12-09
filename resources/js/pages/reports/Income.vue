@@ -41,6 +41,7 @@ const deptLabels: Record<string, string> = {
     lasik: 'الليزك',
     laser: 'الليزر',
     pentacam: 'البنتكام',
+    item_sales: 'مبيعات الأصناف',
 };
 
 const page = usePage<{ moduleStatus?: Record<string, boolean> }>();

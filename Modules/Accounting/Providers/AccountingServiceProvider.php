@@ -39,6 +39,7 @@ class AccountingServiceProvider extends ServiceProvider
         $this->app->booted(function () {
             $schedule = $this->app->make(Schedule::class);
             $schedule->command(PostMonthlyDepreciationCommand::class)->monthlyOn(1, '01:00');
+            $schedule->command(VerifyGuideConformanceCommand::class)->dailyAt('02:00')->withoutOverlapping();
         });
     }
 }

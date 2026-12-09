@@ -46,6 +46,7 @@ class AutoPostDoctorPaymentAction
             'amount' => $amount,
             'date' => $date,
             'source' => JournalSource::DOCTOR_PAYMENT,
+            'reference_no' => self::voucherNo($payment),
         ]);
 
         $payableId = $this->subledgers->forDoctor($payment->doctor_id);
@@ -66,13 +67,21 @@ class AutoPostDoctorPaymentAction
         ]);
     }
 
+    /**
+     * The payout's voucher number — also the treasury row's reference.
+     */
+    public static function voucherNo(DoctorPayment $payment): string
+    {
+        return 'VCH-'.$payment->id;
+    }
+
     private function narration(DoctorPayment $payment, string $doctorName): string
     {
         return JournalNarration::make('صرف مستحقات طبيب', [
             'الطبيب' => $doctorName,
             'المبلغ' => JournalNarration::money($payment->amount),
             'طريقة الدفع' => $payment->method === 'transfer' ? 'تحويل بنكي' : 'نقدي',
-            'سند' => 'VCH-'.$payment->id,
+            'سند' => self::voucherNo($payment),
             'تاريخ الصرف' => $payment->paid_at?->toDateString(),
         ]);
     }

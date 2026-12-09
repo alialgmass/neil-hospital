@@ -60,7 +60,7 @@ class RecordDoctorPayment implements Approvable, RequiresPermission, Tool
                 'paid_at' => $data['paid_at'] ?? today()->toDateString(),
                 'method' => $data['method'] ?? DoctorPaymentMethod::Cash->value,
                 'notes' => $data['notes'] ?? null,
-            ]);
+            ], capAtNetDue: true);
         } catch (Throwable $e) {
             return $this->failed($e, 'تعذّر تسجيل الدفعة.');
         }

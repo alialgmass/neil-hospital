@@ -3,10 +3,12 @@
 namespace Modules\Doctor\Actions;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostDoctorPaymentAction;
 use Modules\Admin\Services\ActivityLogService;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorPayment;
+use Modules\Doctor\Services\DoctorClaimsService;
 
 class RecordDoctorPaymentAction
 {
@@ -15,17 +17,38 @@ class RecordDoctorPaymentAction
         private readonly AutoPostDoctorPaymentAction $autoPost,
         private readonly SettleDoctorEntitlementsAction $settleDoctorEntitlements,
         private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
+        private readonly DoctorClaimsService $doctorClaimsService,
     ) {}
 
-    public function execute(array $data): DoctorPayment
+    /**
+     * @param  array{doctor_id: string, amount: float|int|string, period_from?: ?string, period_to?: ?string, paid_at: string, method: string, notes?: ?string, request_id?: ?string}  $data
+     * @param  bool  $capAtNetDue  refuse a payout above the period's net due (every payout a person makes)
+     *
+     * @throws ValidationException when the payout is above the period's net due
+     */
+    public function execute(array $data, bool $capAtNetDue = false): DoctorPayment
     {
-        return DB::transaction(function () use ($data): DoctorPayment {
+        return DB::transaction(function () use ($data, $capAtNetDue): DoctorPayment {
+            $doctor = Doctor::whereKey($data['doctor_id'])->lockForUpdate()->firstOrFail();
+
+            $requestId = $data['request_id'] ?? null;
+
+            if ($requestId !== null) {
+                $existing = DoctorPayment::withTrashed()->where('request_id', $requestId)->first();
+
+                if ($existing !== null) {
+                    return $existing;
+                }
+            }
+
+            if ($capAtNetDue) {
+                $this->ensureWithinNetDue($doctor, $data);
+            }
+
             $payment = DoctorPayment::create([
                 ...$data,
                 'created_by' => auth()->id(),
             ]);
-
-            $doctor = Doctor::findOrFail($data['doctor_id']);
 
             $this->autoPost->execute($payment, $doctor->name);
             $this->settleDoctorEntitlements->execute($payment);
@@ -42,5 +65,28 @@ class RecordDoctorPaymentAction
 
             return $payment;
         });
+    }
+
+    /**
+     * A doctor is never paid more than the period's net due — it blocks both
+     * an overpayment and the same payout recorded twice.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws ValidationException
+     */
+    private function ensureWithinNetDue(Doctor $doctor, array $data): void
+    {
+        $netDue = (float) $this->doctorClaimsService->calculateClaims(
+            $doctor->id,
+            $data['period_from'] ?? null,
+            $data['period_to'] ?? null,
+        )['net_due'];
+
+        if (round((float) $data['amount'], 2) > round($netDue, 2)) {
+            throw ValidationException::withMessages([
+                'amount' => 'المبلغ أكبر من صافي المستحق للطبيب عن الفترة ('.number_format($netDue, 2).' ج). لا يمكن صرف أكثر من المستحق.',
+            ]);
+        }
     }
 }

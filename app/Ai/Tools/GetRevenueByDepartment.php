@@ -42,7 +42,9 @@ class GetRevenueByDepartment implements RequiresPermission, Tool
         );
 
         return json_encode(array_map(fn (object $row): array => [
-            'department' => Department::tryFrom($row->dept)?->label() ?? $row->dept,
+            'department' => $row->dept === DashboardService::ITEM_SALES_ROW
+                ? 'مبيعات أصناف'
+                : (Department::tryFrom($row->dept)?->label() ?? $row->dept),
             'cases' => (int) $row->cases,
             'revenue' => (float) $row->revenue,
         ], $rows), JSON_UNESCAPED_UNICODE);

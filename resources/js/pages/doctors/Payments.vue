@@ -44,7 +44,24 @@ const columns = [
     { key: 'amount',      label: 'المبلغ' },
     { key: 'method',      label: 'الطريقة' },
     { key: 'notes',       label: 'ملاحظات' },
+    { key: 'actions',     label: '' },
 ];
+
+const cancellingId = ref<string | null>(null);
+
+function cancelPayment(payment: DoctorPayment) {
+    if (!canPay.value || !window.confirm(`إلغاء دفعة ${payment.doctor?.name ?? ''} بمبلغ ${fmt(payment.amount)} ج.م؟ سيتم عكس القيد وحركة الخزينة.`)) {
+        return;
+    }
+
+    cancellingId.value = payment.id;
+    router.delete(`/dr-payments/${payment.id}`, {
+        preserveScroll: true,
+        onFinish: () => {
+            cancellingId.value = null;
+        },
+    });
+}
 
 const doctorFilter = ref(props.filters.doctor_id ?? '');
 const fromFilter   = ref(props.filters.from ?? '');
@@ -76,7 +93,20 @@ const addForm = useForm({
     period_to:   '',
     paid_at:     new Date().toISOString().slice(0, 10),
     notes:       '',
+    request_id:  '',
 });
+
+function openAdd() {
+    if (!canPay.value) {
+        return;
+    }
+
+    // One id per opened form: a double submit records the payout once.
+    addForm.request_id = crypto.randomUUID();
+    addForm.clearErrors();
+    showAdd.value = true;
+}
+
 function submitAdd() {
     if (!canPay.value) {
         return;
@@ -115,7 +145,7 @@ function fmt(n: number) {
             <input v-model="toFilter" type="date" class="rounded-lg border border-hospital-border bg-hospital-bg px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none" @change="applyFilters" />
             <button
                 class="flex items-center gap-1.5 rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white hover:bg-hospital-primary/90 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                @click="canPay && (showAdd = true)"
+                @click="openAdd"
                 :disabled="!canPay"
                 :title="canPay ? undefined : NO_PERMISSION_TITLE"
             >
@@ -146,6 +176,17 @@ function fmt(n: number) {
         </template>
         <template #cell-method="{ value }">
             {{ methodLabels[value as string] ?? value }}
+        </template>
+        <template #cell-actions="{ row }">
+            <button
+                v-if="canPay"
+                type="button"
+                class="rounded-lg border border-hospital-danger/40 px-3 py-1 text-xs text-hospital-danger hover:bg-hospital-danger/10 disabled:opacity-50"
+                :disabled="cancellingId === (row as DoctorPayment).id"
+                @click="cancelPayment(row as DoctorPayment)"
+            >
+                إلغاء الدفعة
+            </button>
         </template>
     </DataTable>
 

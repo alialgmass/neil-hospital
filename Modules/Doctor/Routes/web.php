@@ -57,6 +57,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware('can:drpayments.view')
         ->name('dr-payments.index');
 
+    Route::delete('/dr-payments/{payment}', [DoctorPaymentController::class, 'destroy'])
+        ->middleware('can:drpayments.write')
+        ->name('dr-payments.destroy');
+
     // Doctor shifts
     Route::prefix('doctor-shifts')->name('doctor-shifts.')->group(function () {
         Route::get('/', [DoctorShiftController::class, 'index'])

@@ -24,7 +24,8 @@ class UpdateStockPermitAction
     /**
      * Edit an issued stock permit: return the old lines to stock, reverse
      * their journal entries, then issue the new lines and post them at cost.
-     * The permit keeps its number and original date.
+     * The permit keeps its number and original date — the reversal is dated
+     * on it too, so the edit nets to the change alone.
      *
      * @param  array{department?: ?string, reason?: ?string, notes?: ?string}  $data
      * @param  array<int, array{item_id: string, item_name?: ?string, qty: float, unit_cost?: ?float}>  $items
@@ -41,6 +42,8 @@ class UpdateStockPermitAction
             }
 
             $permit->load('items');
+
+            $items = $this->withStoredUnitCosts($permit, $items);
 
             $this->returnItemsToStock($permit);
             $this->reverseJournalEntries($permit);
@@ -69,6 +72,32 @@ class UpdateStockPermitAction
 
             return $permit;
         });
+    }
+
+    /**
+     * A line's cost is never taken from the form: an item already on the
+     * permit keeps the cost it was issued at, a new one takes the item's
+     * current cost — so the reposted entry matches the reversed one.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function withStoredUnitCosts(StockPermit $permit, array $items): array
+    {
+        $issuedCosts = $permit->items
+            ->filter(fn ($line) => $line->item_id)
+            ->mapWithKeys(fn ($line) => [$line->item_id => (float) $line->unit_cost]);
+
+        return array_map(function (array $item) use ($issuedCosts): array {
+            if (empty($item['item_id'])) {
+                return $item;
+            }
+
+            $item['unit_cost'] = $issuedCosts->get($item['item_id'])
+                ?? (float) InventoryItem::whereKey($item['item_id'])->value('unit_cost');
+
+            return $item;
+        }, $items);
     }
 
     private function returnItemsToStock(StockPermit $permit): void
@@ -113,6 +142,7 @@ class UpdateStockPermitAction
                     JournalSource::REVERSAL,
                     $permit->permit_no,
                     "عكس قيد صرف مخزون (تعديل): {$entry->description}",
+                    $entry->date?->toDateString(),
                 );
             });
     }

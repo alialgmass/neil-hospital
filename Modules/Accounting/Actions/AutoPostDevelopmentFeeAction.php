@@ -28,7 +28,8 @@ use Modules\Booking\Models\Service;
  * 2. The revenue: Dr the booking's revenue account / Cr 2080 (أمانات —
  *    صندوق التطوير). The fund is not the center's income — it is carved
  *    out of the center's revenue (a 450 Pentacam books 400 revenue + 50
- *    fund) and never out of the doctor's share.
+ *    fund). The doctor's share is computed on the collected amount less
+ *    the fee (DoctorClaimsService::netPaymentBase — decided 2026-12-01).
  *
  * Both entries carry source AUTO_BOOKING + the file number, so a booking
  * cancellation (ReverseBookingPaymentAction) reverses them with the rest.

@@ -10,8 +10,11 @@ use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Models\TreasuryEntry;
+use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
+use Modules\Inventory\Models\StockMovement;
+use Modules\Reporting\Services\DashboardService;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -135,6 +138,36 @@ class ItemSalesInvoiceTest extends TestCase
 
         $treasury = TreasuryEntry::sole();
         $this->assertSame(65.0, (float) $treasury->amount);
+    }
+
+    public function test_a_sale_shows_in_the_store_movement_log_and_the_revenue_report(): void
+    {
+        $drops = $this->makeItem('قطرة', 10, 20, 30);
+
+        $this->actingAs($this->storeKeeper)
+            ->post('/item-sales', $this->payload(
+                [['item_id' => $drops->id, 'qty' => 2, 'unit_price' => 30]],
+                ['file_no' => 'F-100'],
+            ))
+            ->assertSessionHasNoErrors();
+
+        $invoice = ItemSalesInvoice::sole();
+        $movement = StockMovement::sole();
+
+        $this->assertSame(StockMovementType::Sale, $movement->type);
+        $this->assertSame(-2.0, (float) $movement->qty);
+        $this->assertSame(20.0, (float) $movement->unit_cost);
+        $this->assertSame($invoice->invoice_no, $movement->voucher_no);
+        $this->assertSame('F-100', $movement->file_no);
+        $this->assertSame('2026-10-04', $movement->moved_at->toDateString());
+
+        $rows = collect(app(DashboardService::class)->revenueByDept('2026-10-01', '2026-10-31'));
+        $itemSales = $rows->firstWhere('dept', DashboardService::ITEM_SALES_ROW);
+
+        $this->assertNotNull($itemSales);
+        $this->assertSame(1, $itemSales->cases);
+        $this->assertSame(60.0, $itemSales->revenue);
+        $this->assertNull(collect(app(DashboardService::class)->revenueByDept('2026-11-01', '2026-11-30'))->firstWhere('dept', DashboardService::ITEM_SALES_ROW));
     }
 
     public function test_card_payment_is_posted_to_bank(): void

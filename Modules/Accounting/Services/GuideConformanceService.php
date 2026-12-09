@@ -15,6 +15,9 @@ use Modules\Accounting\Enums\Subledger;
  */
 class GuideConformanceService
 {
+    /** The last daily run's failed checks, read by the alerts bell. */
+    public const FAILURES_CACHE_KEY = 'accounting.integrity_failures';
+
     /**
      * @return array<string, array{label:string, passed:bool, details:array<int, string>}>
      */
@@ -27,6 +30,8 @@ class GuideConformanceService
             'insurance' => $this->insuranceDoctorFeesHaveRevenue(),
             'inventory' => $this->inventoryReliefIsCosted(),
             'trial_balance' => $this->trialBalanceFoots(),
+            'doctor_overpaid' => $this->noDoctorPaidAboveDues(),
+            'item_sales' => $this->everyItemSaleHasRevenue(),
             'review' => $this->linesAwaitingReview(),
         ];
     }
@@ -80,6 +85,66 @@ class GuideConformanceService
             'by_debit_account' => $byDebit,
             'uncosted' => $uncosted,
         ];
+    }
+
+    /**
+     * Stock on hand at cost (quantity × unit cost) against the inventory
+     * accounts' balance (1051–1053). Informational: a gap means the opening
+     * stock or a movement never reached the ledger.
+     *
+     * @return array{stock_value:float, ledger_balance:float, difference:float}
+     */
+    public function stockValueReconciliation(): array
+    {
+        $stockValue = (float) DB::table('inventory')->selectRaw('COALESCE(SUM(quantity * unit_cost), 0) as total')->value('total');
+        $ledgerBalance = (float) DB::table('accounts')->whereIn('code', AccountCode::inventoryCodes())->sum('balance');
+
+        return [
+            'stock_value' => round($stockValue, 2),
+            'ledger_balance' => round($ledgerBalance, 2),
+            'difference' => round($stockValue - $ledgerBalance, 2),
+        ];
+    }
+
+    /**
+     * A doctor's payable (2201–2299) is a credit: a debit balance means the
+     * doctor was paid more than was ever due to him.
+     */
+    private function noDoctorPaidAboveDues(): array
+    {
+        $parentId = DB::table('accounts')->where('code', AccountCode::DOCTOR_PAYABLE->value)->value('id');
+
+        $details = DB::table('accounts')
+            ->where('parent_id', $parentId)
+            ->where('balance', '<', -0.009)
+            ->orderBy('code')
+            ->get(['code', 'name', 'balance'])
+            ->map(fn ($account) => sprintf('%s %s — مدفوع أكثر من المستحق بـ %.2f', $account->code, $account->name, abs((float) $account->balance)))
+            ->all();
+
+        return ['label' => 'لا يوجد طبيب صُرف له أكثر من مستحقاته', 'passed' => $details === [], 'details' => $details];
+    }
+
+    /**
+     * Every item sales invoice posted its revenue (Dr cash/bank / Cr 4210).
+     */
+    private function everyItemSaleHasRevenue(): array
+    {
+        $posted = DB::table('journal_entries')
+            ->where('idempotency_key', 'like', 'item_sale:%')
+            ->pluck('idempotency_key')
+            ->flip();
+
+        $details = DB::table('item_sales_invoices')
+            ->where('total', '>', 0)
+            ->orderBy('invoice_no')
+            ->get(['id', 'invoice_no', 'total'])
+            ->reject(fn ($invoice) => $posted->has("item_sale:{$invoice->id}"))
+            ->map(fn ($invoice) => sprintf('%s — %.2f بدون قيد إيراد 4210', $invoice->invoice_no, (float) $invoice->total))
+            ->values()
+            ->all();
+
+        return ['label' => 'كل فاتورة بيع أصناف لها قيد إيراد 4210', 'passed' => $details === [], 'details' => $details];
     }
 
     private function chartMatchesGuide(): array

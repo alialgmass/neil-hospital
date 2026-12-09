@@ -73,8 +73,10 @@ class InsuranceReceivableAccountResolver
             ->whereNotNull('receivable_account_id')
             ->pluck('receivable_account_id');
 
+        // A retired receivable (e.g. the old 1061 duplicate) is never handed out again.
         $free = DB::table('accounts')
             ->where('parent_id', $poolParentId)
+            ->where('is_active', true)
             ->whereNotIn('id', $usedIds->all() ?: ['__none__'])
             ->orderBy('code')
             ->get(['id', 'name']);

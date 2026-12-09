@@ -3,6 +3,7 @@
 namespace Modules\Accounting\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Modules\Accounting\Services\GuideConformanceService;
 
 class VerifyGuideConformanceCommand extends Command
@@ -14,6 +15,7 @@ class VerifyGuideConformanceCommand extends Command
     public function handle(GuideConformanceService $conformance): int
     {
         $failed = 0;
+        $failedLabels = [];
 
         foreach ($conformance->run() as $check) {
             $this->line(($check['passed'] ? '<info>✔</info> ' : '<error>✘</error> ').$check['label']);
@@ -27,7 +29,17 @@ class VerifyGuideConformanceCommand extends Command
             }
 
             $failed += $check['passed'] ? 0 : 1;
+
+            if (! $check['passed']) {
+                $failedLabels[] = $check['label'];
+            }
         }
+
+        // The alerts bell shows the last run's failures until a run passes.
+        Cache::forever(GuideConformanceService::FAILURES_CACHE_KEY, [
+            'checked_at' => now()->toDateTimeString(),
+            'failed' => $failedLabels,
+        ]);
 
         if ($this->option('inventory')) {
             $reconciliation = $conformance->inventoryReconciliation();
@@ -42,6 +54,16 @@ class VerifyGuideConformanceCommand extends Command
             ]);
             $this->table(['الحساب المدين', 'المبلغ'], collect($reconciliation['by_debit_account'])
                 ->map(fn ($amount, $code) => [$code, number_format($amount, 2)])->values()->all());
+
+            $stock = $conformance->stockValueReconciliation();
+
+            $this->newLine();
+            $this->info('قيمة المخزون الفعلي مقابل الدفاتر');
+            $this->table(['البند', 'المبلغ'], [
+                ['المخزون بالتكلفة (الكمية × تكلفة الوحدة)', number_format($stock['stock_value'], 2)],
+                ['رصيد حسابات المخزون (1051–1053)', number_format($stock['ledger_balance'], 2)],
+                ['الفرق', number_format($stock['difference'], 2)],
+            ]);
         }
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;

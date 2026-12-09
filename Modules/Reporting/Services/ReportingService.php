@@ -252,6 +252,7 @@ class ReportingService
                 'dr_payments.notes',
             )
             ->when($doctorId, fn ($q, $v) => $q->where('dr_payments.doctor_id', $v))
+            ->whereNull('dr_payments.deleted_at')
             ->whereBetween('dr_payments.paid_at', [$from, $to])
             ->orderByDesc('dr_payments.paid_at')
             ->get()

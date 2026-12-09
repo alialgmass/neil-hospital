@@ -1,0 +1,104 @@
+<?php
+
+namespace Tests\Feature\Accounting;
+
+use App\Models\User;
+use App\Services\AlertService;
+use Database\Seeders\AccountsSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Modules\Accounting\Services\GuideConformanceService;
+use Modules\Doctor\Actions\RecordDoctorPaymentAction;
+use Modules\Doctor\Models\Doctor;
+use Modules\Inventory\Models\InventoryItem;
+use Modules\Inventory\Models\ItemSalesInvoice;
+use Tests\TestCase;
+
+/**
+ * The daily integrity checks: a doctor paid above his dues, an item sale
+ * with no revenue entry, and stock on hand against the inventory accounts.
+ */
+class LedgerIntegrityChecksTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(AccountsSeeder::class);
+        $this->actingAs(User::factory()->create());
+    }
+
+    /**
+     * @return array<string, array{label: string, passed: bool, details: array<int, string>}>
+     */
+    private function checks(): array
+    {
+        return app(GuideConformanceService::class)->run();
+    }
+
+    public function test_a_clean_ledger_passes_both_checks(): void
+    {
+        $this->assertTrue($this->checks()['doctor_overpaid']['passed']);
+        $this->assertTrue($this->checks()['item_sales']['passed']);
+    }
+
+    public function test_a_doctor_paid_with_nothing_due_is_flagged(): void
+    {
+        $doctor = Doctor::create(['name' => 'د. البحار', 'fee_type' => 'percentage', 'fee_value' => 10, 'is_active' => true]);
+
+        app(RecordDoctorPaymentAction::class)->execute([
+            'doctor_id' => $doctor->id, 'amount' => 900, 'method' => 'cash', 'paid_at' => today()->toDateString(),
+        ]);
+
+        $check = $this->checks()['doctor_overpaid'];
+
+        $this->assertFalse($check['passed']);
+        $this->assertStringContainsString('900.00', $check['details'][0]);
+    }
+
+    public function test_an_item_sale_without_its_revenue_entry_is_flagged(): void
+    {
+        ItemSalesInvoice::create([
+            'invoice_no' => 'SAL-2026-00001', 'invoice_date' => today()->toDateString(), 'customer_name' => 'محمد',
+            'pay_method' => 'cash', 'subtotal' => 8175, 'discount' => 0, 'total' => 8175, 'cost_total' => 1489.46,
+        ]);
+
+        $check = $this->checks()['item_sales'];
+
+        $this->assertFalse($check['passed']);
+        $this->assertStringContainsString('SAL-2026-00001', $check['details'][0]);
+    }
+
+    public function test_stock_on_hand_is_compared_with_the_inventory_accounts(): void
+    {
+        InventoryItem::create([
+            'name' => 'قطرة', 'code' => 'ITM-1', 'category' => 'medical', 'unit' => 'piece',
+            'quantity' => 10, 'min_quantity' => 0, 'unit_cost' => 20, 'sell_price' => 30,
+        ]);
+
+        $stock = app(GuideConformanceService::class)->stockValueReconciliation();
+
+        $this->assertSame(200.0, $stock['stock_value']);
+        $this->assertSame(0.0, $stock['ledger_balance']);
+        $this->assertSame(200.0, $stock['difference']);
+    }
+
+    public function test_the_daily_run_raises_an_alert_until_a_run_passes(): void
+    {
+        $doctor = Doctor::create(['name' => 'د. البحار', 'fee_type' => 'percentage', 'fee_value' => 10, 'is_active' => true]);
+        app(RecordDoctorPaymentAction::class)->execute([
+            'doctor_id' => $doctor->id, 'amount' => 900, 'method' => 'cash', 'paid_at' => today()->toDateString(),
+        ]);
+
+        $this->artisan('accounting:verify-guide')->assertFailed();
+
+        $this->assertContains('لا يوجد طبيب صُرف له أكثر من مستحقاته', Cache::get(GuideConformanceService::FAILURES_CACHE_KEY)['failed']);
+        $this->assertSame('ledger_integrity', collect((new AlertService)->getAlerts()['finance'])->pluck('type')->unique()->sole());
+
+        Cache::put(GuideConformanceService::FAILURES_CACHE_KEY, ['checked_at' => now()->toDateTimeString(), 'failed' => []]);
+
+        $this->assertSame([], (new AlertService)->getAlerts()['finance']);
+    }
+}

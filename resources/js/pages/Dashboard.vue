@@ -163,6 +163,7 @@ defineProps<{
 
 const deptLabels: Record<string, string> = {
     clinic: 'عيادة', labs: 'فحوصات', surgery: 'عمليات', lasik: 'ليزك', laser: 'ليزر',
+    item_sales: 'مبيعات أصناف',
 };
 
 function fmt(n: number) {
