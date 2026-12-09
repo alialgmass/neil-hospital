@@ -193,7 +193,9 @@ class GuideConformanceService
         $details = [];
 
         foreach (DB::table('accounts')->where('is_active', true)->where('is_postable', true)->get(['id', 'code', 'name', 'parent_id']) as $account) {
-            if (in_array((string) $account->code, $guideCodes, true) || $this->isSubledgerAccount($account->parent_id)) {
+            if (in_array((string) $account->code, $guideCodes, true)
+                || $this->isSubledgerAccount($account->parent_id)
+                || $this->isDedicatedInsuranceReceivable((string) $account->code, $account->parent_id)) {
                 continue;
             }
 
@@ -303,6 +305,19 @@ class GuideConformanceService
             'passed' => $flagged->isEmpty(),
             'details' => $flagged->map(fn ($line) => "{$line->id} ({$line->reference}): {$line->review_note}")->all(),
         ];
+    }
+
+    /**
+     * A receivable the resolver opened under 1030 for a new insurer (1061–1079)
+     * is part of the guide's per-company design, not a stray account.
+     */
+    private function isDedicatedInsuranceReceivable(string $code, ?string $parentId): bool
+    {
+        if (! $parentId || ! InsuranceReceivableAccountResolver::isDedicatedCode($code)) {
+            return false;
+        }
+
+        return (string) DB::table('accounts')->where('id', $parentId)->value('code') === AccountCode::INSURANCE_RECEIVABLE->value;
     }
 
     private function isSubledgerAccount(?string $parentId): bool

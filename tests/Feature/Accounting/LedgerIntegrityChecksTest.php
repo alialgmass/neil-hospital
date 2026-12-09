@@ -7,9 +7,12 @@ use App\Services\AlertService;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Modules\Accounting\Models\Account;
 use Modules\Accounting\Services\GuideConformanceService;
+use Modules\Accounting\Services\InsuranceReceivableAccountResolver;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
 use Modules\Doctor\Models\Doctor;
+use Modules\Insurance\Models\InsuranceCompany;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
 use Tests\TestCase;
@@ -100,5 +103,25 @@ class LedgerIntegrityChecksTest extends TestCase
         Cache::put(GuideConformanceService::FAILURES_CACHE_KEY, ['checked_at' => now()->toDateTimeString(), 'failed' => []]);
 
         $this->assertSame([], (new AlertService)->getAlerts()['finance']);
+    }
+
+    public function test_new_insurers_dedicated_receivable_is_not_flagged_but_a_stray_account_is(): void
+    {
+        $company = InsuranceCompany::create(['name' => 'شركة تأمين جديدة', 'status' => 'active']);
+        app(InsuranceReceivableAccountResolver::class)->resolve($company->id);
+
+        $this->assertTrue($this->checks()['out_of_guide']['passed']);
+
+        Account::create([
+            'code' => '1099',
+            'name' => 'حساب عشوائي',
+            'group' => 'assets',
+            'nature' => 'debit',
+            'parent_id' => Account::where('code', '1030')->value('id'),
+            'is_postable' => true,
+            'is_active' => true,
+        ]);
+
+        $this->assertSame(['1099 حساب عشوائي'], $this->checks()['out_of_guide']['details']);
     }
 }

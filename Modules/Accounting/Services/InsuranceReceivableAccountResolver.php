@@ -24,6 +24,15 @@ class InsuranceReceivableAccountResolver
     private const DEDICATED_LAST = 1079;
 
     /**
+     * Whether the code is one of the dedicated receivables this resolver
+     * creates for an insurer the guide has no named account for.
+     */
+    public static function isDedicatedCode(string $code): bool
+    {
+        return ctype_digit($code) && (int) $code >= self::DEDICATED_FIRST && (int) $code <= self::DEDICATED_LAST;
+    }
+
+    /**
      * Resolve (and persist, on first use) the given insurance company's
      * receivable account id.
      */
