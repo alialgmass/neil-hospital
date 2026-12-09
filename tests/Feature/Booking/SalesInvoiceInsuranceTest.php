@@ -3,6 +3,7 @@
 namespace Tests\Feature\Booking;
 
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\InsuranceCompany;
@@ -21,6 +22,8 @@ class SalesInvoiceInsuranceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->seed(AccountsSeeder::class);
 
         $permission = Permission::firstOrCreate(['name' => 'booking.edit', 'guard_name' => 'web']);
         $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);

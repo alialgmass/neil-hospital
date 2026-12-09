@@ -6,16 +6,17 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class DoctorPayment extends Model
 {
-    use HasUlids;
+    use HasUlids, SoftDeletes;
 
     protected $table = 'dr_payments';
 
     protected $fillable = [
         'doctor_id', 'amount', 'period_from', 'period_to',
-        'paid_at', 'method', 'notes', 'created_by',
+        'paid_at', 'method', 'notes', 'created_by', 'request_id', 'cancelled_by',
     ];
 
     protected $casts = [
