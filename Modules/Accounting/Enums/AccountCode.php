@@ -95,6 +95,7 @@ enum AccountCode: string
     case LASIK_SUPPLIES_COST = '5020';
     case MEDICINE_COST = '5030';
     case LAB_SUPPLIES_COST = '5040';
+    case PATIENT_SUPPLIES_SALE_COST = '5050'; // تكلفة مستلزمات مباعة للمرضى — تقابل 4210
     case DOCTOR_EXPENSES_GROUP = '5100';
     case DOCTOR_CLINIC_EXPENSE = '5110';
     case DOCTOR_SURGERY_EXPENSE = '5120';
@@ -254,6 +255,7 @@ enum AccountCode: string
             self::LASIK_SUPPLIES_COST->value,
             self::MEDICINE_COST->value,
             self::LAB_SUPPLIES_COST->value,
+            self::PATIENT_SUPPLIES_SALE_COST->value,
         ];
     }
 

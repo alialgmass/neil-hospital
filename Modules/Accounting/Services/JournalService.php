@@ -221,7 +221,7 @@ class JournalService
             return;
         }
 
-        throw new AccountingException("لا يجوز تخفيض المخزون ({$credit->code}) إلا مقابل حساب تكلفة (5010–5040) أو مرتجع لمورد — الحساب المدين {$debit->code} غير مسموح.");
+        throw new AccountingException("لا يجوز تخفيض المخزون ({$credit->code}) إلا مقابل حساب تكلفة (5010–5050) أو مرتجع لمورد — الحساب المدين {$debit->code} غير مسموح.");
     }
 
     /**
