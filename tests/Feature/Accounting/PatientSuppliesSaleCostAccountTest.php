@@ -28,7 +28,7 @@ class PatientSuppliesSaleCostAccountTest extends TestCase
         $this->actingAs(User::factory()->create());
     }
 
-    private function postEntry(string $debitCode, string $creditCode, float $amount): JournalEntry
+    private function postEntry(string $debitCode, string $creditCode, float $amount, JournalSource $source = JournalSource::MANUAL): JournalEntry
     {
         return app(JournalService::class)->record([
             'date' => today()->toDateString(),
@@ -36,8 +36,13 @@ class PatientSuppliesSaleCostAccountTest extends TestCase
             'debit_account_id' => Account::where('code', $debitCode)->value('id'),
             'credit_account_id' => Account::where('code', $creditCode)->value('id'),
             'amount' => $amount,
-            'source' => JournalSource::MANUAL,
+            'source' => $source,
         ]);
+    }
+
+    private function balance(string $code): float
+    {
+        return (float) Account::where('code', $code)->value('balance');
     }
 
     public function test_seeder_creates_5050_as_a_postable_cost_account_under_5000(): void
@@ -90,5 +95,34 @@ class PatientSuppliesSaleCostAccountTest extends TestCase
         $entry = $this->postEntry('5050', '5010', 3000);
 
         $this->assertNotNull($entry->id);
+    }
+
+    public function test_history_migration_moves_old_item_sale_cost_to_5050_and_down_restores_it(): void
+    {
+        $this->postEntry(AccountCode::INVENTORY->value, AccountCode::CASH->value, 10000);
+        $saleCost = $this->postEntry('5010', AccountCode::INVENTORY->value, 3000, JournalSource::ITEM_SALE);
+        $issue = $this->postEntry('5010', AccountCode::INVENTORY->value, 2783.20, JournalSource::SUPPLIES_USED);
+        $saleRevenue = $this->postEntry(AccountCode::CASH->value, '4210', 4100, JournalSource::ITEM_SALE);
+        $reversedSale = $this->postEntry('5030', AccountCode::INVENTORY->value, 500, JournalSource::ITEM_SALE);
+        $reversal = app(JournalService::class)->reverse($reversedSale, JournalSource::REVERSAL, 'REV-1');
+
+        $migration = require database_path('migrations/2026_12_13_120100_move_item_sale_cost_history_to_5050.php');
+        $migration->up();
+
+        $saleCostId = Account::where('code', '5050')->value('id');
+        $this->assertSame($saleCostId, $saleCost->fresh()->debit_account_id);
+        $this->assertSame($saleCostId, $reversedSale->fresh()->debit_account_id);
+        $this->assertSame($saleCostId, $reversal->fresh()->credit_account_id);
+        $this->assertSame(Account::where('code', '5010')->value('id'), $issue->fresh()->debit_account_id);
+        $this->assertSame(Account::where('code', '1010')->value('id'), $saleRevenue->fresh()->debit_account_id);
+        $this->assertSame(3000.0, $this->balance('5050'));
+        $this->assertSame(2783.2, $this->balance('5010'));
+        $this->assertSame(0.0, $this->balance('5030'));
+
+        $migration->down();
+
+        $this->assertSame(Account::where('code', '5010')->value('id'), $saleCost->fresh()->debit_account_id);
+        $this->assertSame(0.0, $this->balance('5050'));
+        $this->assertSame(5783.2, $this->balance('5010'));
     }
 }

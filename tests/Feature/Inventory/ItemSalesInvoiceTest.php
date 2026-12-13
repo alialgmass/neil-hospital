@@ -134,6 +134,9 @@ class ItemSalesInvoiceTest extends TestCase
         $this->assertSame(65.0, $this->accountBalance('4210'));
         $this->assertSame(65.0, $this->accountBalance('1010'));
         $this->assertSame(-44.0, $this->accountBalance('1051'));
+        $this->assertSame(44.0, $this->accountBalance('5050'));
+        $this->assertSame(0.0, $this->accountBalance('5010'));
+        $this->assertSame(0.0, $this->accountBalance('5030'));
         $this->assertSame(3, JournalEntry::where('source', JournalSource::ITEM_SALE)->count());
 
         $treasury = TreasuryEntry::sole();

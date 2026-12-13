@@ -12,7 +12,6 @@ use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\TreasuryService;
 use Modules\Booking\Enums\PayMethod;
-use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
 
 class AutoPostItemSaleAction
@@ -26,7 +25,7 @@ class AutoPostItemSaleAction
     /**
      * Post a paid item sales invoice:
      * - Revenue: Dr 1010 cash / 1020 bank — Cr 4210 (net of discount) + treasury inflow.
-     * - Cost:    Dr consumption cost account — Cr 1051, per line at its unit cost.
+     * - Cost:    Dr 5050 cost of supplies sold to patients — Cr 1051, per line at its unit cost.
      */
     public function execute(ItemSalesInvoice $invoice): void
     {
@@ -68,10 +67,6 @@ class AutoPostItemSaleAction
                 continue;
             }
 
-            $category = $item->item_id
-                ? InventoryItem::find($item->item_id, ['id', 'category'])?->category
-                : null;
-
             $this->journalService->record([
                 'date' => $date,
                 'description' => JournalNarration::make('تكلفة بضاعة مباعة', [
@@ -83,7 +78,7 @@ class AutoPostItemSaleAction
                     'العميل' => $invoice->customer_name,
                     'القسم' => $invoice->department,
                 ]),
-                'debit_account_id' => $this->accountResolver->id(AccountCode::consumptionCostCode($invoice->department, $category)),
+                'debit_account_id' => $this->accountResolver->id(AccountCode::PATIENT_SUPPLIES_SALE_COST),
                 'credit_account_id' => $inventoryAccountId,
                 'amount' => $cost,
                 'source' => JournalSource::ITEM_SALE,
