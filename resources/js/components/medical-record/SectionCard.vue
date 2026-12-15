@@ -2,6 +2,7 @@
 import { router, usePage } from '@inertiajs/vue3';
 import { AlertTriangle, Clock, PenLine, Save } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
+import DoseLedger from '@/components/medical-record/DoseLedger.vue';
 import FieldInput from '@/components/medical-record/FieldInput.vue';
 import Badge from '@/components/shared/Badge.vue';
 import { formatDateTime } from '@/lib/medicalRecord';
@@ -29,7 +30,16 @@ watch(
 );
 
 const signed = computed(() => props.section.status !== 'draft');
-const editable = computed(() => props.section.can_write && !signed.value);
+const amending = ref(false);
+const overriding = ref(false);
+const reason = ref('');
+/** One key per amend/override attempt, reused on retry. */
+const actionKey = ref<string | null>(null);
+const editable = computed(
+    () =>
+        !props.section.append_only &&
+        ((props.section.can_write && !signed.value) || amending.value),
+);
 const errors = computed(
     () => (page.props.errors ?? {}) as Record<string, string>,
 );
@@ -48,6 +58,38 @@ function save(): void {
         { data: data.value },
         { preserveScroll: true, onFinish: () => (busy.value = false) },
     );
+}
+
+function submitWithReason(kind: 'amend' | 'override'): void {
+    actionKey.value ??= crypto.randomUUID();
+    busy.value = true;
+    const route = kind === 'amend' ? sections.amend : sections.override;
+    router.post(
+        route({ formInstance: props.instanceId, sectionKey: props.section.key })
+            .url,
+        kind === 'amend'
+            ? {
+                  data: data.value,
+                  reason: reason.value,
+                  idempotency_key: actionKey.value,
+              }
+            : { reason: reason.value, idempotency_key: actionKey.value },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                actionKey.value = null;
+                reason.value = '';
+                amending.value = false;
+                overriding.value = false;
+            },
+            onFinish: () => (busy.value = false),
+        },
+    );
+}
+
+function cancelAmend(): void {
+    amending.value = false;
+    data.value = JSON.parse(JSON.stringify(props.section.data ?? {}));
 }
 
 function sign(): void {
@@ -135,7 +177,14 @@ function sign(): void {
             </div>
         </div>
 
-        <div class="grid gap-4 p-4 md:grid-cols-2">
+        <DoseLedger
+            v-if="section.append_only"
+            :instance-id="instanceId"
+            :rows="(section.data.doses as any[]) ?? []"
+            :can-write="section.can_write"
+        />
+
+        <div v-else class="grid gap-4 p-4 md:grid-cols-2">
             <FieldInput
                 v-for="field in section.fields"
                 :key="field.key"
@@ -151,8 +200,72 @@ function sign(): void {
             {{ errors.section }}
         </p>
 
+        <div
+            v-if="amending || overriding"
+            class="space-y-2 border-t border-hospital-border bg-hospital-bg/50 p-4"
+        >
+            <label class="block text-xs font-medium text-hospital-text-2">
+                {{
+                    amending
+                        ? 'سبب التصحيح (إلزامي)'
+                        : 'سبب تجاوز تسلسل سير العمل (إلزامي)'
+                }}
+            </label>
+            <textarea
+                v-model="reason"
+                rows="2"
+                class="w-full rounded-lg border border-hospital-border bg-white px-3 py-1.5 text-sm"
+            />
+            <p v-if="errors.reason" class="text-xs text-hospital-danger">
+                {{ errors.reason }}
+            </p>
+            <div class="flex justify-end gap-2">
+                <button
+                    type="button"
+                    class="rounded-lg border border-hospital-border px-4 py-1.5 text-sm"
+                    @click="amending ? cancelAmend() : (overriding = false)"
+                >
+                    إلغاء
+                </button>
+                <button
+                    type="button"
+                    class="rounded-lg bg-hospital-warning px-4 py-1.5 text-sm text-white"
+                    :disabled="busy"
+                    @click="submitWithReason(amending ? 'amend' : 'override')"
+                >
+                    {{ amending ? 'حفظ التصحيح' : 'تسجيل التجاوز' }}
+                </button>
+            </div>
+        </div>
+
         <footer
-            v-if="editable"
+            v-else-if="
+                signed &&
+                (section.can_amend ||
+                    (section.can_override && section.out_of_sequence))
+            "
+            class="flex justify-end gap-2 border-t border-hospital-border p-3"
+        >
+            <button
+                v-if="section.can_override && section.out_of_sequence"
+                type="button"
+                class="rounded-lg border border-hospital-warning px-4 py-1.5 text-sm text-hospital-warning"
+                @click="overriding = true"
+            >
+                تسجيل تجاوز تسلسل (طوارئ)
+            </button>
+            <button
+                v-if="section.can_amend"
+                type="button"
+                class="rounded-lg border border-hospital-border px-4 py-1.5 text-sm"
+                @click="amending = true"
+            >
+                تصحيح
+            </button>
+        </footer>
+
+        <footer
+            v-if="editable && !amending"
             class="flex justify-end gap-2 border-t border-hospital-border p-3"
         >
             <button

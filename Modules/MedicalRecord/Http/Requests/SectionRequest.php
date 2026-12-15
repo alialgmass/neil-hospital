@@ -31,7 +31,11 @@ class SectionRequest extends FormRequest
 
     public function authorize(ResponsibilityResolver $responsibilities): bool
     {
-        return $responsibilities->canWrite($this->user(), $this->sectionDefinition());
+        if ($this->sectionDefinition()->appendOnly) {
+            return false;
+        }
+
+        return $responsibilities->canWrite($this->user(), $this->sectionDefinition(), $this->route('formInstance'));
     }
 
     /**

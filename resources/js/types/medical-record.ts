@@ -83,6 +83,7 @@ export interface SectionView {
     responsibilities: { value: string; label: string }[];
     in_workflow: boolean;
     required: boolean;
+    append_only: boolean;
     fields: FieldDef[];
     status: 'draft' | 'signed' | 'amended';
     data: Record<string, unknown>;

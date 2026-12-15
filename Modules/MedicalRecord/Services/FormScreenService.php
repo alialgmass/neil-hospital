@@ -25,7 +25,7 @@ class FormScreenService
      */
     public function props(FormInstance $instance, User $user): array
     {
-        $instance->loadMissing(['episode.booking', 'sections.signatures', 'sections.signedBy:id,name']);
+        $instance->loadMissing(['episode.booking', 'booking.surgery', 'sections.signatures', 'sections.signedBy:id,name']);
         $form = $instance->definition();
         $episode = $instance->episode;
         $booking = $episode->booking;
@@ -78,7 +78,9 @@ class FormScreenService
             'workflow_timestamp' => $row?->workflow_timestamp?->toIso8601String(),
             'available_at' => ($row?->available_at ?? $schedule['available_at'] ?? null)?->toIso8601String(),
             'out_of_sequence' => (bool) $row?->out_of_sequence,
-            'can_write' => $writable && $this->responsibilities->canWrite($user, $definition),
+            'can_write' => $writable && $this->responsibilities->canWrite($user, $definition, $instance),
+            'can_amend' => $writable && ! $definition->appendOnly && $row?->isSigned() && $this->responsibilities->canAmend($user, $definition, $row->signed_by, $instance),
+            'can_override' => $writable && $row?->isSigned() && $user->can('medical_record.workflow.override'),
             'signatures' => $row?->signatures->sortBy('signed_at')->values()->map(fn (Signature $signature) => [
                 'id' => $signature->id,
                 'action' => $signature->action->value,

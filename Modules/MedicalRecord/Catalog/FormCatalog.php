@@ -97,7 +97,7 @@ final class FormCatalog
 
             new FormDefinition('NIC-MR-FM-08', 'ورقة الأدوية', 'Drug Sheet', R::Physician->label().' / '.R::Surgeon->label(), [
                 $s('prescription', 'وصف الدواء', [R::Physician, R::Surgeon, R::Anesthesiologist], $p('drug_sheet.prescribe'), fields: FormFields::drugPrescription()),
-                $s('administration', 'إعطاء الدواء (Given by / Checked by)', [R::InpatientNurse, R::PacuNurse], $p('drug_sheet.administer'), fields: FormFields::drugAdministration()),
+                new SectionDefinition('administration', 'إعطاء الدواء (Given by / Checked by)', [R::InpatientNurse, R::PacuNurse], $p('drug_sheet.administer'), required: false, fields: FormFields::drugAdministration(), appendOnly: true),
             ], repeatable: true),
 
             new FormDefinition('NIC-MR-FM-09', 'التثقيف الصحي للمريض', 'Patient Health Education', R::Physician->label().' + التمريض', [

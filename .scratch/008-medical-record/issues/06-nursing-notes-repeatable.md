@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Creating FM-06 twice gives two instances; creating FM-04 twice returns the same one.
-- [ ] The physician countersign is signable only by a physician.
+- [x] Creating FM-06 twice gives two instances; creating FM-04 twice returns the same one.
+- [x] The physician countersign is signable only by a physician.

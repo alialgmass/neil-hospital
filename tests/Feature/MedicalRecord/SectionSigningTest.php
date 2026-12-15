@@ -40,7 +40,7 @@ class SectionSigningTest extends TestCase
                 'submitted_at' => '2020-01-01 00:00:00',
             ])
             ->assertRedirect()
-            ->assertSessionHasNoErrors();
+            ->assertRedirect()->assertSessionHasNoErrors();
 
         $section = FormSection::sole();
         $this->assertSame('draft', $section->status->value);
@@ -56,7 +56,7 @@ class SectionSigningTest extends TestCase
                 'workflow_timestamp' => '2020-01-01 00:00:00',
             ])
             ->assertRedirect()
-            ->assertSessionHasNoErrors();
+            ->assertRedirect()->assertSessionHasNoErrors();
 
         $section->refresh();
         $this->assertSame('signed', $section->status->value);
@@ -87,11 +87,11 @@ class SectionSigningTest extends TestCase
         $instanceId = $this->startForm($episode, self::FM04, $nurse);
         $payload = ['data' => ['chief_complaint' => 'ألم'], 'idempotency_key' => 'k-1'];
 
-        $this->actingAs($nurse)->post("/medical-record/forms/{$instanceId}/sections/assessment/sign", $payload)->assertSessionHasNoErrors();
+        $this->actingAs($nurse)->post("/medical-record/forms/{$instanceId}/sections/assessment/sign", $payload)->assertRedirect()->assertSessionHasNoErrors();
 
         Carbon::setTestNow('2026-12-15 09:30:00');
-        $this->actingAs($nurse)->post("/medical-record/forms/{$instanceId}/sections/assessment/sign", $payload)->assertSessionHasNoErrors();
-        $this->actingAs($nurse)->post("/medical-record/forms/{$instanceId}/sections/assessment/sign", [...$payload, 'idempotency_key' => 'k-2'])->assertSessionHasNoErrors();
+        $this->actingAs($nurse)->post("/medical-record/forms/{$instanceId}/sections/assessment/sign", $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($nurse)->post("/medical-record/forms/{$instanceId}/sections/assessment/sign", [...$payload, 'idempotency_key' => 'k-2'])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertSame(1, Signature::count());
         $section = FormSection::sole();

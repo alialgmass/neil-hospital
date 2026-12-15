@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Amend without a reason → 422; without permission → 403.
-- [ ] The original snapshot is retrievable after amendment.
+- [x] Amend without a reason → 422; without permission → 403.
+- [x] The original snapshot is retrievable after amendment.

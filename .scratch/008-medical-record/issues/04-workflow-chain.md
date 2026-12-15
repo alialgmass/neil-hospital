@@ -4,8 +4,8 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Chain test: FM-04 → INDEX.02 gives admitted + 15 → + 30.
-- [ ] Parallel siblings both get predecessor + 15 and neither blocks the other.
-- [ ] Override: 403 without medical_record.workflow.override, 422 without a reason.
+- [x] Chain test: FM-04 → INDEX.02 gives admitted + 15 → + 30.
+- [x] Parallel siblings both get predecessor + 15 and neither blocks the other.
+- [x] Override: 403 without medical_record.workflow.override, 422 without a reason.

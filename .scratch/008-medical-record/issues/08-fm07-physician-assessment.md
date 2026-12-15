@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A nurse gets 403 on FM-07.
-- [ ] Section data does not contain medical-examination fields.
+- [x] A nurse gets 403 on FM-07.
+- [x] Section data does not contain medical-examination fields.

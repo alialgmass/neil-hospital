@@ -4,8 +4,8 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Another surgeon is refused on the surgeon sections.
-- [ ] A non-anesthesiologist doctor is refused on anesthesia sections.
-- [ ] Form completes only when every required section is signed.
+- [x] Another surgeon is refused on the surgeon sections.
+- [x] A non-anesthesiologist doctor is refused on anesthesia sections.
+- [x] Form completes only when every required section is signed.

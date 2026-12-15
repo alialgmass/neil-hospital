@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Same user as given-by and checked-by is rejected.
-- [ ] Only a physician signs prescriptions; only nursing records administrations.
+- [x] Same user as given-by and checked-by is rejected.
+- [x] Only a physician signs prescriptions; only nursing records administrations.

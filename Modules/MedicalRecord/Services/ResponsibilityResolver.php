@@ -7,6 +7,7 @@ use Modules\Doctor\Models\Doctor;
 use Modules\MedicalRecord\Catalog\FormDefinition;
 use Modules\MedicalRecord\Catalog\SectionDefinition;
 use Modules\MedicalRecord\Enums\MedicalResponsibility;
+use Modules\MedicalRecord\Models\FormInstance;
 
 /**
  * Decides who may write a section: the section's write permission AND one of
@@ -26,19 +27,43 @@ class ResponsibilityResolver
         return $this->cache[$user->id] ??= $this->resolve($user);
     }
 
-    public function canWrite(User $user, SectionDefinition $section): bool
+    /**
+     * With an instance, surgeon-only sections also require being the case's
+     * surgeon (the Surgery record of the episode's booking) unless the user
+     * manages medical records. When no surgeon is recorded on the case yet,
+     * any surgeon may sign.
+     */
+    public function canWrite(User $user, SectionDefinition $section, ?FormInstance $instance = null): bool
     {
         if (! $user->can($section->permission)) {
             return false;
         }
 
-        foreach ($this->responsibilitiesOf($user) as $responsibility) {
-            if ($section->allows($responsibility)) {
-                return true;
-            }
+        $matching = array_values(array_filter(
+            $this->responsibilitiesOf($user),
+            fn (MedicalResponsibility $responsibility) => $section->allows($responsibility),
+        ));
+
+        if ($matching === []) {
+            return false;
         }
 
-        return false;
+        if ($instance !== null && $matching === [MedicalResponsibility::Surgeon]) {
+            return $user->can('medical_record.manage') || $this->isCaseSurgeon($user, $instance);
+        }
+
+        return true;
+    }
+
+    private function isCaseSurgeon(User $user, FormInstance $instance): bool
+    {
+        $surgeonId = $instance->booking?->surgery?->surgeon_id;
+
+        if ($surgeonId === null) {
+            return true;
+        }
+
+        return Doctor::query()->whereKey($surgeonId)->where('user_id', $user->id)->exists();
     }
 
     /** The responsibility the user signs a section under (first match). */
@@ -51,6 +76,21 @@ class ResponsibilityResolver
         }
 
         return null;
+    }
+
+    /**
+     * Amend a signed section: its own signer (still responsible for it), or a
+     * holder of medical_record.amend who is responsible for it or manages records.
+     */
+    public function canAmend(User $user, SectionDefinition $section, ?int $signedBy, ?FormInstance $instance = null): bool
+    {
+        $responsible = $this->canWrite($user, $section, $instance);
+
+        if ($signedBy === $user->id && $responsible) {
+            return true;
+        }
+
+        return $user->can('medical_record.amend') && ($responsible || $user->can('medical_record.manage'));
     }
 
     public function canStart(User $user, FormDefinition $form): bool

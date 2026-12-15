@@ -13,6 +13,7 @@ final readonly class SectionDefinition
      * @param  list<MedicalResponsibility>  $responsibilities  who may write/sign it
      * @param  string|null  $predecessor  workflow predecessor ("{form code}.{section key}" or FormCatalog::ADMISSION); null = not part of the timed workflow
      * @param  list<FieldDefinition>  $fields
+     * @param  bool  $appendOnly  rows are added one by one through a dedicated action (e.g. drug administrations), never through save/sign
      */
     public function __construct(
         public string $key,
@@ -23,6 +24,7 @@ final readonly class SectionDefinition
         public int $offsetMinutes = 15,
         public bool $required = true,
         public array $fields = [],
+        public bool $appendOnly = false,
     ) {}
 
     public function ref(string $formCode): string
@@ -64,6 +66,7 @@ final readonly class SectionDefinition
             'responsibilities' => array_map(fn (MedicalResponsibility $r) => ['value' => $r->value, 'label' => $r->label()], $this->responsibilities),
             'in_workflow' => $this->isInWorkflow(),
             'required' => $this->required,
+            'append_only' => $this->appendOnly,
             'fields' => array_map(fn (FieldDefinition $f) => $f->toArray(), $this->fields),
         ];
     }
