@@ -52,6 +52,12 @@ class FormScreenService
                 'revision' => $instance->form_revision,
             ],
             'references' => $this->references->for($instance),
+            'scans' => $form->acceptsPaperScan() && $booking
+                ? $booking->getMedia('archive-files', ['medical_form_instance_id' => $instance->id])
+                    ->map(fn ($media) => ['id' => $media->id, 'name' => $media->name, 'file_name' => $media->file_name, 'url' => $media->getUrl(), 'uploaded_at' => $media->created_at?->toIso8601String()])
+                    ->values()->all()
+                : [],
+            'can_attach_scan' => $form->acceptsPaperScan() && $writable && $this->responsibilities->canStart($user, $form),
             'sections' => array_map(
                 fn (SectionDefinition $definition) => $this->section($definition, $rows->get($definition->key), $instance, $user, $writable),
                 $form->sections,

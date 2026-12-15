@@ -4,6 +4,6 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent (FM-25 fields to be verified against the PDF)
+**Status:** done
 
-- [ ] Admission office records FM-23; surgeon signs FM-24 declaration; anesthesiologist signs FM-25 declaration.
+- [x] Admission office records FM-23; surgeon signs FM-24 declaration; anesthesiologist signs FM-25 declaration.

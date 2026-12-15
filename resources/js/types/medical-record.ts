@@ -44,6 +44,11 @@ export interface EpisodeSummary {
     progress: { completed: number; total: number };
     forms: MedicalFormSummary[];
     missing_signatures: { label: string; count: number }[];
+    can_track: boolean;
+    can_discharge: boolean;
+    can_close: boolean;
+    can_cancel: boolean;
+    can_print: boolean;
     timeline: TimelineEvent[];
 }
 
@@ -134,7 +139,16 @@ export interface FormScreenProps {
         department: string;
         repeatable: boolean;
         revision: string;
+        accepts_paper_scan: boolean;
     };
+    scans: {
+        id: number;
+        name: string;
+        file_name: string;
+        url: string;
+        uploaded_at: string | null;
+    }[];
+    can_attach_scan: boolean;
     instance: {
         id: string;
         sequence_no: number;

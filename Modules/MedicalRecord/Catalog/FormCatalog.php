@@ -180,7 +180,7 @@ final class FormCatalog
             ]),
 
             new FormDefinition('NIC-MR-FM-25', 'إقرار موافقة على التخدير', 'Anesthesia Consent', R::Anesthesiologist->label(), [
-                $s('patient_consent', 'إقرار المريض والشاهد', [R::AdmissionOffice, R::Anesthesiologist], $p('consent.write'), fields: FormFields::patientConsent()),
+                $s('patient_consent', 'إقرار المريض والشاهد', [R::AdmissionOffice, R::Anesthesiologist], $p('consent.write'), fields: FormFields::anesthesiaConsent()),
                 $s('physician_declaration', 'إقرار طبيب التخدير', [R::Anesthesiologist], $p('consent.write'), fields: []),
             ]),
 

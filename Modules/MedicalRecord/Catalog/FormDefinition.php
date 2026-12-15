@@ -35,6 +35,20 @@ final readonly class FormDefinition
         return null;
     }
 
+    /** Forms the patient signs on paper (a field records that the paper copy is signed) take a scan. */
+    public function acceptsPaperScan(): bool
+    {
+        foreach ($this->sections as $section) {
+            foreach ($section->fields as $field) {
+                if ($field->key === 'paper_signed') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public function isFillable(): bool
     {
         return $this->kind === FormKind::Form;
@@ -53,6 +67,7 @@ final readonly class FormDefinition
             'repeatable' => $this->repeatable,
             'kind' => $this->kind->value,
             'revision' => $this->revision,
+            'accepts_paper_scan' => $this->acceptsPaperScan(),
         ];
     }
 }

@@ -9,6 +9,7 @@ use Modules\MedicalRecord\Actions\OpenEpisodeAction;
 use Modules\MedicalRecord\Catalog\FormCatalog;
 use Modules\MedicalRecord\Catalog\FormDefinition;
 use Modules\MedicalRecord\Catalog\SectionDefinition;
+use Modules\MedicalRecord\Enums\EpisodeStatus;
 use Modules\MedicalRecord\Enums\FormInstanceStatus;
 use Modules\MedicalRecord\Enums\MedicalResponsibility;
 use Modules\MedicalRecord\Models\Episode;
@@ -102,6 +103,11 @@ class MedicalRecordDashboardService
             ],
             'forms' => $forms->all(),
             'missing_signatures' => $missing->all(),
+            'can_track' => (bool) $user?->can('medical_record.tracking.write'),
+            'can_discharge' => $episode->isOpen() && (bool) $user?->canAny(['medical_record.discharge.write', 'medical_record.manage']),
+            'can_close' => $episode->status === EpisodeStatus::Discharged && (bool) $user?->canAny(['medical_record.discharge.write', 'medical_record.manage']),
+            'can_cancel' => $episode->acceptsChanges() && (bool) $user?->can('medical_record.manage'),
+            'can_print' => (bool) $user?->can('medical_record.print'),
             'timeline' => $this->timeline($episode),
         ];
     }

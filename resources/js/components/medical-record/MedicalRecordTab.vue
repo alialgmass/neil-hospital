@@ -2,6 +2,7 @@
 import { Link, router } from '@inertiajs/vue3';
 import { ClipboardList, FilePlus2 } from 'lucide-vue-next';
 import { ref } from 'vue';
+import EpisodeActions from '@/components/medical-record/EpisodeActions.vue';
 import Badge from '@/components/shared/Badge.vue';
 import {
     formatDateTime,
@@ -94,6 +95,7 @@ function openEpisode(bookingId: string): void {
                         </p>
                     </div>
                 </div>
+                <EpisodeActions :episode="episode" />
                 <div class="flex items-center gap-3">
                     <div class="w-40">
                         <div class="mb-1 text-xs text-hospital-text-3">

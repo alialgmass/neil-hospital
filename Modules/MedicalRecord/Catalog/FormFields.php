@@ -647,6 +647,22 @@ final class FormFields
         ];
     }
 
+    /** NIC-MR-FM-25 — anesthesia consent: patient (or relative) and optional witness; signed on paper, scan attached. */
+    public static function anesthesiaConsent(): array
+    {
+        return [
+            F::reference('procedure', 'لإجراء عملية'),
+            F::text('patient_name', 'أقر أنا', true),
+            F::text('patient_address', 'المقيم بالعنوان'),
+            F::choice('anesthesia_type', 'بأنني قد وافقت على إعطاء المخدر', ['general' => 'عام', 'topical' => 'سطحي', 'local' => 'موضعي', 'sedation' => 'مهدئ عام'], true),
+            F::text('patient_id_no', 'المقر بما فيه — رقم البطاقة', true),
+            F::text('relation', 'صلة القرابة'),
+            F::text('witness_name', 'الشاهد إن وجد'),
+            F::text('witness_id_no', 'الشاهد — رقم البطاقة'),
+            F::boolean('paper_signed', 'تم توقيع المقر (والشاهد إن وجد) على النسخة الورقية (مرفقة)'),
+        ];
+    }
+
     /** NIC-MR-FM-26 — surgical-site infection surveillance. */
     public static function ssiSurveillance(): array
     {

@@ -4,6 +4,6 @@
 
 **Blocked by:** 03, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Requires medical_record.print.
+- [x] Requires medical_record.print.

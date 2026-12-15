@@ -4,6 +4,6 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Rows are append-only; time comes from the server.
+- [x] Rows are append-only; time comes from the server.

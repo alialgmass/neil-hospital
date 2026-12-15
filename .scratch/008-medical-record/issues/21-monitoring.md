@@ -4,6 +4,6 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Requires medical_record.manage.
+- [x] Requires medical_record.manage.

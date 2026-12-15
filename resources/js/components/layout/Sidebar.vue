@@ -149,6 +149,7 @@ const navGroups: NavGroup[] = [
         items: [
             { title: 'التقارير', href: '/reports', icon: BarChart3, permission: 'reports.financial', module: 'reports' },
             { title: 'الأرشيف الطبي', href: '/archive', icon: Archive, permission: 'archive.view', module: 'reports' },
+            { title: 'متابعة الملفات الطبية', href: '/medical-record/monitoring', icon: ClipboardList, permission: 'medical_record.manage' },
             { title: 'تصدير الوحدات', href: '/module-exports', icon: FileSpreadsheet, permission: 'users.manage' },
             { title: 'استيراد الوحدات', href: '/module-imports', icon: FileUp, permission: 'users.manage' },
             { title: 'المستخدمون', href: '/users', icon: Users, permission: 'users.manage' },

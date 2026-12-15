@@ -4,6 +4,6 @@
 
 **Blocked by:** 15, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Closing with missing forms requires a reason and medical_record.manage.
+- [x] Closing with missing forms requires a reason and medical_record.manage.
