@@ -107,6 +107,8 @@ export interface StoreOptions {
     adjustKinds: Option[]
     movementTypes: Option[]
     expiryWarningDays: number
+    salesPayMethods: Option[]
+    salesDepartments: Option[]
 }
 
 /** "+21.50" / "-3.00" — the store's display format for lens dioptres. */

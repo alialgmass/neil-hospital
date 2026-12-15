@@ -5,12 +5,9 @@ namespace Modules\Accounting\Actions;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
-use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
@@ -18,7 +15,6 @@ use Modules\Inventory\Models\ItemSalesInvoice;
 class AutoPostItemSaleAction
 {
     public function __construct(
-        private readonly TreasuryService $treasuryService,
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
     ) {}
@@ -34,17 +30,8 @@ class AutoPostItemSaleAction
         $costCenter = CostCenter::forDepartment($invoice->department);
         $total = round((float) $invoice->total, 2);
 
-        if ($total > 0 && ! $this->hasTreasuryInflow($invoice)) {
-            $this->treasuryService->record([
-                'type' => TreasuryType::In,
-                'description' => $this->narration('تحصيل فاتورة بيع أصناف', $invoice, $total),
-                'amount' => $total,
-                'date' => $date,
-                'source' => JournalSource::ITEM_SALE,
-                'reference_no' => $invoice->invoice_no,
-            ]);
-        }
-
+        // A cash sale's treasury inflow is recorded by JournalService
+        // (CashTreasuryMirror); card/transfer only touch 1020.
         if ($total > 0) {
             $this->journalService->record([
                 'date' => $date,
@@ -92,20 +79,6 @@ class AutoPostItemSaleAction
                 'cost_center' => $costCenter,
             ]);
         }
-    }
-
-    /**
-     * The invoice's collection is already in the treasury log — re-posting
-     * an invoice (the backfill command) must not log the cash twice.
-     */
-    private function hasTreasuryInflow(ItemSalesInvoice $invoice): bool
-    {
-        return TreasuryEntry::query()
-            ->where('source', JournalSource::ITEM_SALE->value)
-            ->where('reference_no', $invoice->invoice_no)
-            ->where('type', TreasuryType::In)
-            ->whereNull('reversal_of_id')
-            ->exists();
     }
 
     /**

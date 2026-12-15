@@ -5,19 +5,16 @@ namespace Modules\Accounting\Actions;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\HR\Models\Payroll;
 
 class AutoPostPayrollAction
 {
     public function __construct(
         private readonly JournalService $journalService,
-        private readonly TreasuryService $treasuryService,
         private readonly AccountResolver $accountResolver,
         private readonly SubledgerAccountResolver $subledgers,
     ) {}
@@ -65,14 +62,6 @@ class AutoPostPayrollAction
 
         $date = $payroll->paid_at?->toDateString() ?? now()->toDateString();
         $employeeName = $payroll->employee?->name ?? 'موظف';
-
-        $this->treasuryService->record([
-            'type' => TreasuryType::Out,
-            'description' => $this->narration('صرف راتب', $payroll, $employeeName),
-            'amount' => $amount,
-            'date' => $date,
-            'source' => JournalSource::SALARY,
-        ]);
 
         $payableId = $this->subledgers->forEmployee($payroll->employee_id);
         $cashId = $this->accountResolver->id(AccountCode::CASH);

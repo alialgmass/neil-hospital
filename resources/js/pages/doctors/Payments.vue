@@ -23,6 +23,8 @@ interface DoctorPayment {
     period_to: string;
     paid_at: string;
     notes?: string;
+    /** Set when the payout came from a treasury payment voucher. */
+    treasury_entry_id?: string | null;
 }
 
 const props = defineProps<{
@@ -286,8 +288,15 @@ function fmt(n: number) {
             {{ methodLabels[value as string] ?? value }}
         </template>
         <template #cell-actions="{ row }">
+            <span
+                v-if="(row as DoctorPayment).treasury_entry_id"
+                class="text-xs text-hospital-text-3"
+                title="تُلغى بتعديل/حذف إيصال الصرف من شاشة الخزينة"
+            >
+                من الخزينة
+            </span>
             <button
-                v-if="canPay"
+                v-else-if="canPay"
                 type="button"
                 class="rounded-lg border border-hospital-danger/40 px-3 py-1 text-xs text-hospital-danger hover:bg-hospital-danger/10 disabled:opacity-50"
                 :disabled="cancellingId === (row as DoctorPayment).id"

@@ -6,20 +6,17 @@ use App\Enums\Department;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\BookingRevenueAccount;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
 
 class AutoPostBookingPaymentAction
 {
     public function __construct(
-        private readonly TreasuryService $treasuryService,
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
         private readonly BookingRevenueAccount $bookingRevenueAccount,
@@ -73,20 +70,11 @@ class AutoPostBookingPaymentAction
 
         $date = $booking->visit_date->toDateString();
 
-        // 1. Treasury entry (cash movement)
-        $this->treasuryService->record([
-            'type' => TreasuryType::In,
-            'description' => $this->narration('دفعة حجز', $booking, $toPost),
-            'amount' => $toPost,
-            'date' => $date,
-            'source' => JournalSource::BOOKING,
-            'booking_id' => $booking->id,
-        ]);
-
-        // 2. Determine debit account (cash/bank)
+        // Debit cash/bank by pay method; a cash (1010) entry also gets its
+        // treasury row from JournalService (CashTreasuryMirror).
         $debitAccId = $this->accountResolver->id($this->debitAccountCode($booking));
 
-        // 3. Determine credit account (revenue by dept or service-specific)
+        // Credit revenue by dept or service-specific account.
         $creditAccId = $this->bookingRevenueAccount->idFor($booking);
 
         $this->journalService->record([
@@ -99,6 +87,7 @@ class AutoPostBookingPaymentAction
             'reference' => $booking->file_no,
             'idempotency_key' => "booking_payment:{$booking->file_no}:{$paidAmount}",
             'cost_center' => $this->costCenter($booking->dept),
+            'booking_id' => $booking->id,
         ]);
     }
 
@@ -106,11 +95,9 @@ class AutoPostBookingPaymentAction
      * Re-align an already-posted booking's revenue with its current
      * `paid_amount` after the price/amount was edited post-payment.
      *
-     * - More collected than posted → post the extra as a new revenue entry
-     *   plus a treasury inflow.
+     * - More collected than posted → post the extra as a new revenue entry.
      * - Less collected than posted → reverse every live revenue entry
-     *   (original amounts/accounts), repost the new total, and record the
-     *   difference as a treasury refund (outflow).
+     *   (original amounts/accounts) and repost the new total.
      *
      * Bookings whose payment was never posted (e.g. historical imports) are
      * left alone so an edit can't suddenly book old cash as today's revenue.
@@ -141,15 +128,9 @@ class AutoPostBookingPaymentAction
 
         $date = today()->toDateString();
 
-        $this->treasuryService->record([
-            'type' => $delta > 0 ? TreasuryType::In : TreasuryType::Out,
-            'description' => $this->narration($delta > 0 ? 'فرق سعر حجز' : 'رد فرق سعر حجز', $booking, abs($delta)),
-            'amount' => abs($delta),
-            'date' => $date,
-            'source' => $delta > 0 ? JournalSource::BOOKING : JournalSource::REVERSAL,
-            'booking_id' => $booking->id,
-        ]);
-
+        // The treasury follows these journal entries (CashTreasuryMirror):
+        // reversing the cash entries and reposting the new total nets to the
+        // refunded difference on 1010.
         if ($delta < 0) {
             foreach ($liveEntries as $entry) {
                 $this->journalService->reverse(
@@ -178,6 +159,7 @@ class AutoPostBookingPaymentAction
             'reference' => $booking->file_no,
             'idempotency_key' => "booking_payment_adjust:{$booking->file_no}:".(clone $revenueEntries)->count().":{$target}",
             'cost_center' => $this->costCenter($booking->dept),
+            'booking_id' => $booking->id,
         ]);
     }
 

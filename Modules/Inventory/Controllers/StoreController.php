@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
+use Modules\Booking\Enums\PayMethod;
 use Modules\Doctor\Models\Doctor;
 use Modules\Insurance\Models\InsuranceCompany;
 use Modules\Inventory\Actions\AddOpeningStockAction;
@@ -51,6 +52,11 @@ class StoreController extends Controller
         $moveFilters = $request->only(['m_search', 'm_type', 'm_category_id', 'm_from', 'm_to']);
         $invoiceFilters = $request->only(['i_search', 'i_supplier_id', 'i_from', 'i_to']);
         $journalFilters = $request->only(['j_search', 'j_source', 'j_from', 'j_to']);
+        $salesFilters = [
+            's_search' => $request->string('s_search')->toString(),
+            's_from' => $request->string('s_from')->toString() ?: today()->toDateString(),
+            's_to' => $request->string('s_to')->toString() ?: today()->toDateString(),
+        ];
 
         return Inertia::render('inventory/Store', [
             'kpis' => $this->query->kpis(),
@@ -69,6 +75,11 @@ class StoreController extends Controller
             'moveFilters' => $moveFilters,
             'journal' => Inertia::optional(fn () => $canSeeCosts ? $this->query->journal($this->unprefix($journalFilters, 'j_')) : null),
             'journalFilters' => $journalFilters,
+            'sales' => Inertia::optional(fn () => [
+                'invoices' => $this->query->salesInvoices($this->unprefix($salesFilters, 's_')),
+                'totals' => $this->query->salesTotals($this->unprefix($salesFilters, 's_'), $canSeeCosts),
+            ]),
+            'salesFilters' => $salesFilters,
             'doctors' => fn () => Doctor::where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'insuranceCompanies' => fn () => InsuranceCompany::orderBy('name')->get(['id', 'name']),
             'options' => [
@@ -81,6 +92,11 @@ class StoreController extends Controller
                 'adjustKinds' => StockAdjustmentKind::options(),
                 'movementTypes' => StockMovementType::options(),
                 'expiryWarningDays' => StoreQueryService::EXPIRY_WARNING_DAYS,
+                'salesDepartments' => Department::optionsForEnabledModules(),
+                'salesPayMethods' => array_map(
+                    fn (PayMethod $method) => ['value' => $method->value, 'label' => $method->label()],
+                    [PayMethod::Cash, PayMethod::Card, PayMethod::Transfer],
+                ),
             ],
             'canSeeCosts' => $canSeeCosts,
         ]);

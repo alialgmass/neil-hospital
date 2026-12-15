@@ -206,7 +206,7 @@ class DoctorPaymentGuardTest extends TestCase
         $this->assertSame($original->credit_account_id, $reversal->debit_account_id);
         $this->assertEquals((float) $original->amount, (float) $reversal->amount);
 
-        $outflow = TreasuryEntry::where('source', 'doctor_payment')->sole();
+        $outflow = TreasuryEntry::where('source', 'doctor_payment')->whereNull('reversal_of_id')->sole();
         $this->assertNotNull($outflow->reversed_at);
         $this->assertSame(TreasuryType::In, TreasuryEntry::where('reversal_of_id', $outflow->id)->sole()->type);
 

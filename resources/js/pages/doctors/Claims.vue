@@ -75,6 +75,8 @@ interface PaymentRecord {
     paid_at: string;
     method: string;
     notes?: string;
+    /** Set when the payout came from a treasury payment voucher. */
+    treasury_entry_id?: string | null;
 }
 
 interface Claims {
@@ -800,6 +802,12 @@ function printInvoice() {
                                     "
                                 >
                                     {{ p.method === 'cash' ? 'نقدي' : 'تحويل' }}
+                                </span>
+                                <span
+                                    v-if="p.treasury_entry_id"
+                                    class="rounded bg-hospital-warning px-1.5 py-0.5 text-[10px] font-medium text-white"
+                                >
+                                    من الخزينة
                                 </span>
                                 <span
                                     v-if="p.notes"

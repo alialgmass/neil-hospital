@@ -20,6 +20,7 @@ class JournalService
     public function __construct(
         private readonly JournalRepositoryInterface $journalRepository,
         private readonly AccountResolver $accountResolver,
+        private readonly CashTreasuryMirror $cashTreasuryMirror,
     ) {}
 
     public function list(array $filters = [], int $perPage = 30): LengthAwarePaginator
@@ -82,8 +83,13 @@ class JournalService
             $this->guardInsuranceDoctorFees($debit, $source);
         }
 
+        // Not journal columns: they only shape the entry's treasury row.
+        $bookingId = $data['booking_id'] ?? null;
+        $treasuryEntryId = $data['treasury_entry_id'] ?? null;
+        unset($data['booking_id'], $data['treasury_entry_id']);
+
         try {
-            return DB::transaction(function () use ($data) {
+            return DB::transaction(function () use ($data, $bookingId, $treasuryEntryId) {
                 $entry = $this->journalRepository->create([
                     ...$data,
                     'created_by' => auth()->id(),
@@ -91,6 +97,12 @@ class JournalService
 
                 $this->adjustBalance($data['debit_account_id'], (float) $data['amount'], AccountNature::Debit);
                 $this->adjustBalance($data['credit_account_id'], (float) $data['amount'], AccountNature::Credit);
+
+                if ($treasuryEntryId !== null) {
+                    $this->cashTreasuryMirror->link($entry, $treasuryEntryId);
+                } else {
+                    $this->cashTreasuryMirror->mirror($entry, $bookingId);
+                }
 
                 return $entry;
             });

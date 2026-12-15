@@ -214,11 +214,12 @@ class StoreStockFlowsTest extends TestCase
     {
         $lens = $this->lensProduct();
         $late = $this->stockLine($lens, 1, 100, ['power' => 21, 'expiry_date' => '2030-01-01']);
-        $early = $this->stockLine($lens, 1, 100, ['power' => 21, 'expiry_date' => '2027-01-01']);
+        $early = $this->stockLine($lens, 1, 100, ['power' => 21, 'expiry_date' => '2027-01-01', 'sell_price' => 250]);
 
         $this->getJson(route('store.products.lines', $lens))
             ->assertOk()
             ->assertJsonPath('0.id', $early->id)
+            ->assertJsonPath('0.sell_price', fn ($price) => (float) $price === 250.0)
             ->assertJsonPath('1.id', $late->id);
     }
 }

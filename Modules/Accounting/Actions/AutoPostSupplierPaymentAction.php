@@ -5,19 +5,16 @@ namespace Modules\Accounting\Actions;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\Inventory\Models\SupplierPayment;
 
 class AutoPostSupplierPaymentAction
 {
     public function __construct(
         private readonly JournalService $journalService,
-        private readonly TreasuryService $treasuryService,
         private readonly AccountResolver $accountResolver,
         private readonly SubledgerAccountResolver $subledgers,
     ) {}
@@ -36,14 +33,6 @@ class AutoPostSupplierPaymentAction
 
         $date = $payment->paid_at?->toDateString() ?? now()->toDateString();
         $isBank = $payment->method === 'transfer';
-
-        $this->treasuryService->record([
-            'type' => TreasuryType::Out,
-            'description' => $this->narration($payment, $supplierName),
-            'amount' => $amount,
-            'date' => $date,
-            'source' => JournalSource::SUPPLIER_PAYMENT,
-        ]);
 
         $suppliersId = $this->subledgers->forSupplier($payment->supplier_id);
         $creditId = $this->accountResolver->id($isBank ? AccountCode::BANK : AccountCode::CASH);

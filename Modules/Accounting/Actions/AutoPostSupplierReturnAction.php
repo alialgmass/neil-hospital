@@ -5,12 +5,10 @@ namespace Modules\Accounting\Actions;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\Inventory\Enums\ReturnSettlement;
 use Modules\Inventory\Models\SupplierReturn;
 
@@ -18,7 +16,6 @@ class AutoPostSupplierReturnAction
 {
     public function __construct(
         private readonly JournalService $journalService,
-        private readonly TreasuryService $treasuryService,
         private readonly AccountResolver $accountResolver,
         private readonly SubledgerAccountResolver $subledgers,
     ) {}
@@ -52,16 +49,6 @@ class AutoPostSupplierReturnAction
             'التسوية' => $return->settlement->label(),
             'القيمة' => JournalNarration::money($amount),
         ]);
-
-        if ($return->settlement === ReturnSettlement::Cash) {
-            $this->treasuryService->record([
-                'type' => TreasuryType::In,
-                'description' => $narration,
-                'amount' => $amount,
-                'date' => $date,
-                'source' => JournalSource::PURCHASE_RETURN,
-            ]);
-        }
 
         $this->journalService->record([
             'date' => $date,

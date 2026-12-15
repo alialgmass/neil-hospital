@@ -23,12 +23,13 @@ class RecordDoctorPaymentAction
     /**
      * @param  array{doctor_id: string, amount: float|int|string, period_from?: ?string, period_to?: ?string, paid_at: string, method: string, notes?: ?string, request_id?: ?string}  $data
      * @param  bool  $capAtNetDue  refuse a payout above the period's net due (every payout a person makes)
+     * @param  bool  $postJournal  false when the cash already left through a treasury voucher's own journal entry
      *
      * @throws ValidationException when the payout is above the period's net due
      */
-    public function execute(array $data, bool $capAtNetDue = false): DoctorPayment
+    public function execute(array $data, bool $capAtNetDue = false, bool $postJournal = true): DoctorPayment
     {
-        return DB::transaction(function () use ($data, $capAtNetDue): DoctorPayment {
+        return DB::transaction(function () use ($data, $capAtNetDue, $postJournal): DoctorPayment {
             $doctor = Doctor::whereKey($data['doctor_id'])->lockForUpdate()->firstOrFail();
 
             $requestId = $data['request_id'] ?? null;
@@ -56,7 +57,9 @@ class RecordDoctorPaymentAction
                 'created_by' => auth()->id(),
             ]);
 
-            $this->autoPost->execute($payment, $doctor->name);
+            if ($postJournal) {
+                $this->autoPost->execute($payment, $doctor->name);
+            }
             $this->settleDoctorEntitlements->execute($payment);
 
             // The period's debt is booked now, as it is taken off the dues paid.

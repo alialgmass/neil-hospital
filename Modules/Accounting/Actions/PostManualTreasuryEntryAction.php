@@ -44,6 +44,8 @@ class PostManualTreasuryEntryAction
             'source' => JournalSource::TREASURY_MANUAL,
             'reference' => $entry->voucherNumber(),
             'idempotency_key' => self::KEY_PREFIX.":{$entry->id}",
+            // The voucher row already exists: link it rather than mirror a second one.
+            'treasury_entry_id' => $entry->id,
         ]);
     }
 

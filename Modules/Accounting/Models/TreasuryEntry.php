@@ -17,7 +17,7 @@ class TreasuryEntry extends Model
         'type', 'description', 'amount', 'date',
         'reference_no', 'beneficiary', 'account_id',
         'source', 'booking_id', 'created_by',
-        'reversal_of_id', 'reversed_at',
+        'reversal_of_id', 'reversed_at', 'journal_entry_id',
     ];
 
     protected $casts = [
@@ -50,6 +50,12 @@ class TreasuryEntry extends Model
         $prefix = $this->type === TreasuryType::In ? 'RCV' : 'PAY';
 
         return $prefix.'-'.$this->date->format('Ymd').'-'.strtoupper(substr($this->id, -5));
+    }
+
+    /** The 1010 journal entry this treasury row mirrors. */
+    public function journalEntry(): BelongsTo
+    {
+        return $this->belongsTo(JournalEntry::class);
     }
 
     /** The entry this one reverses, if any. */

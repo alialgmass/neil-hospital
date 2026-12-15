@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Link, router } from '@inertiajs/vue3'
 import { computed, ref, watch } from 'vue'
+import { show as showSale } from '@/actions/Modules/Inventory/Controllers/ItemSalesInvoiceController'
 import { destroy as destroyInvoice } from '@/actions/Modules/Inventory/Controllers/PurchaseInvoiceController'
 import AdjustModal from '@/components/inventory/store/AdjustModal.vue'
 import CatalogTab from '@/components/inventory/store/CatalogTab.vue'
@@ -9,6 +10,7 @@ import IssueModal from '@/components/inventory/store/IssueModal.vue'
 import LensExchangeModal from '@/components/inventory/store/LensExchangeModal.vue'
 import OpeningStockModal from '@/components/inventory/store/OpeningStockModal.vue'
 import PurchaseInvoiceModal from '@/components/inventory/store/PurchaseInvoiceModal.vue'
+import SalesInvoiceModal from '@/components/inventory/store/SalesInvoiceModal.vue'
 import SettingsTab from '@/components/inventory/store/SettingsTab.vue'
 import SupplierPaymentModal from '@/components/inventory/store/SupplierPaymentModal.vue'
 import SupplierReturnModal from '@/components/inventory/store/SupplierReturnModal.vue'
@@ -51,6 +53,26 @@ interface Invoice {
     status: string
     supplier?: { name: string } | null
     items: { item_name: string; qty: string }[]
+}
+
+interface SaleRow {
+    id: string
+    invoice_no: string
+    invoice_date: string
+    customer_name: string
+    customer_phone: string | null
+    file_no: string | null
+    pay_method: string
+    subtotal: string
+    discount: string
+    total: string
+    items: { item_name: string; qty: string }[]
+    creator?: { name: string } | null
+}
+
+interface SalesData {
+    invoices: Paginated<SaleRow>
+    totals: { count: number; subtotal: number; discount: number; total: number; profit: number | null }
 }
 
 interface JournalRow {
@@ -104,6 +126,8 @@ const props = defineProps<{
     stockFilters: Record<string, string>
     invoices?: Paginated<Invoice> | null
     invoiceFilters: Record<string, string>
+    sales?: SalesData
+    salesFilters: Record<string, string>
     supplierList?: SupplierRow[] | null
     returns?: ReturnRow[] | null
     exchangeParties: SupplierLite[]
@@ -134,9 +158,10 @@ const lookups = computed(() => ({
 const purchaseSuppliers = computed(() => props.suppliers.filter((s) => s.type !== 'جهة تبادل عدسات'))
 
 // ── Tabs (heavy tabs load their data on first open) ──
-type Tab = 'stock' | 'invoices' | 'suppliers' | 'xchg' | 'acc' | 'catalog' | 'map' | 'alerts' | 'moves' | 'settings'
+type Tab = 'stock' | 'sales' | 'invoices' | 'suppliers' | 'xchg' | 'acc' | 'catalog' | 'map' | 'alerts' | 'moves' | 'settings'
 const tabs = computed(() => [
     { key: 'stock' as Tab, label: 'المخزون', show: true },
+    { key: 'sales' as Tab, label: '🛒 فواتير البيع', show: true },
     { key: 'invoices' as Tab, label: '🧾 فواتير الشراء', show: props.canSeeCosts },
     { key: 'suppliers' as Tab, label: '🚚 الموردين', show: props.canSeeCosts },
     { key: 'xchg' as Tab, label: '🔄 استبدال العدسات', show: true },
@@ -149,6 +174,7 @@ const tabs = computed(() => [
 ].filter((t) => t.show))
 
 const tabProps: Partial<Record<Tab, string[]>> = {
+    sales: ['sales'],
     invoices: ['invoices'],
     suppliers: ['supplierList', 'returns'],
     xchg: ['exchanges', 'exchangeParties'],
@@ -158,7 +184,18 @@ const tabProps: Partial<Record<Tab, string[]>> = {
     moves: ['movements'],
 }
 
-const tab = ref<Tab>('stock')
+/** `?tab=` opens a tab directly (e.g. the old /item-sales link lands on the sales tab). */
+const initialTab = new URLSearchParams(window.location.search).get('tab') as Tab | null
+const tab = ref<Tab>(initialTab && tabs.value.some((t) => t.key === initialTab) ? initialTab : 'stock')
+
+if (tab.value !== 'stock') {
+    const only = tabProps[tab.value]
+
+    if (only && only.some((p) => props[p as keyof typeof props] === undefined)) {
+        router.reload({ only })
+    }
+}
+
 watch(tab, (t) => {
     const only = tabProps[t]
 
@@ -169,6 +206,7 @@ watch(tab, (t) => {
 
 // ── Modals ──
 const showPurchase = ref(false)
+const showSale = ref(false)
 const showIssue = ref(false)
 const showPay = ref(false)
 const showReturn = ref(false)
@@ -208,6 +246,7 @@ function openPay(supplierId = '') {
 const stockFilter = ref({ search: '', category_id: '', company_id: '', supplier_id: '', power: '', status: '', ...props.stockFilters })
 const moveFilter = ref({ m_search: '', m_type: '', m_category_id: '', m_from: '', m_to: '', ...props.moveFilters })
 const invoiceFilter = ref({ i_search: '', i_supplier_id: '', i_from: '', i_to: '', ...props.invoiceFilters })
+const salesFilter = ref({ s_search: '', s_from: '', s_to: '', ...props.salesFilters })
 const journalFilter = ref({ j_search: '', j_source: '', j_from: '', j_to: '', ...props.journalFilters })
 const mapAll = ref(false)
 
@@ -216,7 +255,7 @@ function applyFilters(only: string[]) {
     clearTimeout(timer)
     timer = setTimeout(() => {
         const query = Object.fromEntries(
-            Object.entries({ ...stockFilter.value, ...moveFilter.value, ...invoiceFilter.value, ...journalFilter.value, map_all: mapAll.value ? 1 : '' })
+            Object.entries({ ...stockFilter.value, ...moveFilter.value, ...invoiceFilter.value, ...salesFilter.value, ...journalFilter.value, map_all: mapAll.value ? 1 : '' })
                 .filter(([, v]) => v !== '' && v !== null),
         )
         router.get(inventoryIndex().url, query, { only, preserveState: true, preserveScroll: true, replace: true })
@@ -226,6 +265,7 @@ function applyFilters(only: string[]) {
 watch(stockFilter, () => applyFilters(['stock', 'stockFilters']), { deep: true })
 watch(moveFilter, () => applyFilters(['movements', 'moveFilters']), { deep: true })
 watch(invoiceFilter, () => applyFilters(['invoices', 'invoiceFilters']), { deep: true })
+watch(salesFilter, () => applyFilters(['sales', 'salesFilters']), { deep: true })
 watch(journalFilter, () => applyFilters(['journal', 'journalFilters']), { deep: true })
 watch(mapAll, () => applyFilters(['powerMap']))
 
@@ -274,6 +314,7 @@ function lineStatus(line: StockLine): { label: string; cls: string } {
 const movementLabel = (type: string) => props.options.movementTypes.find((t) => t.value === type)?.label ?? type
 const departmentLabel = (value: string | null) => props.options.departments.find((d) => d.value === value)?.label ?? ''
 const payLabel = (value: string | null) => props.options.payMethods.find((m) => m.value === value)?.label ?? '—'
+const salePayLabel = (value: string) => props.options.salesPayMethods.find((m) => m.value === value)?.label ?? value
 const reasonLabel = (value: string) => props.options.returnReasons.find((r) => r.value === value)?.label ?? value
 const settlementLabel = (value: string) => props.options.settlements.find((s) => s.value === value)?.label ?? value
 
@@ -306,6 +347,7 @@ const btn = 'rounded-lg px-4 py-2 text-sm font-semibold transition hover:brightn
             </div>
             <div class="flex flex-wrap gap-2">
                 <button v-if="canSeeCosts" :class="[btn, 'bg-hospital-primary text-white']" :disabled="!can('purchases.create')" :title="can('purchases.create') ? undefined : NO_PERMISSION_TITLE" @click="showPurchase = true">🧾 فاتورة شراء</button>
+                <button :class="[btn, 'bg-hospital-accent text-white']" :disabled="!can('item_sales.create')" :title="can('item_sales.create') ? undefined : NO_PERMISSION_TITLE" @click="showSale = true">🛒 فاتورة بيع</button>
                 <button :class="[btn, 'bg-hospital-success text-white']" :disabled="!can('stock_issue.write')" :title="can('stock_issue.write') ? undefined : NO_PERMISSION_TITLE" @click="showIssue = true">📄 إذن صرف</button>
                 <template v-if="canSeeCosts">
                     <button :class="[btn, 'border border-hospital-border bg-white']" :disabled="!can('suppliers.pay')" @click="openPay()">💵 سداد مورد</button>
@@ -400,6 +442,59 @@ const btn = 'rounded-lg px-4 py-2 text-sm font-semibold transition hover:brightn
             <div v-if="stock.last_page > 1" class="mt-3 flex flex-wrap gap-1">
                 <button v-for="l in stock.links" :key="l.label" type="button" class="rounded border px-2.5 py-1 text-xs" :class="l.active ? 'bg-hospital-primary text-white' : ''" :disabled="!l.url" @click="goToPage(l.url, ['stock'])" v-html="l.label" />
             </div>
+        </section>
+
+        <!-- ═════ فواتير البيع ═════ -->
+        <section v-else-if="tab === 'sales'" class="rounded-xl border border-hospital-border bg-hospital-surface p-3">
+            <div class="mb-3 grid grid-cols-2 gap-2 md:grid-cols-[2fr_1fr_1fr]">
+                <input v-model="salesFilter.s_search" class="input-field" placeholder="🔍 رقم فاتورة، عميل، تليفون، رقم ملف، صنف..." />
+                <input v-model="salesFilter.s_from" type="date" class="input-field" />
+                <input v-model="salesFilter.s_to" type="date" class="input-field" />
+            </div>
+            <div v-if="!sales" class="h-40 animate-pulse rounded-lg bg-hospital-bg" />
+            <template v-else>
+                <div class="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <StatCard label="عدد الفواتير" :value="sales.totals.count" color="primary" />
+                    <StatCard label="الخصومات (ج)" :value="money(sales.totals.discount)" color="warning" />
+                    <StatCard label="صافي المبيعات (ج)" :value="money(sales.totals.total)" color="success" />
+                    <StatCard v-if="sales.totals.profit !== null" label="مجمل الربح (ج)" :value="money(sales.totals.profit)" color="accent" />
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-[13px]">
+                        <thead><tr><th :class="th">رقم الفاتورة</th><th :class="th">التاريخ</th><th :class="th">العميل</th><th :class="th">الأصناف</th><th :class="th">الإجمالي</th><th :class="th">خصم</th><th :class="th">الصافي</th><th :class="th">الدفع</th><th :class="th">بواسطة</th><th :class="th" /></tr></thead>
+                        <tbody>
+                            <tr v-for="sale in sales.invoices.data" :key="sale.id">
+                                <td :class="[td, 'font-mono font-bold text-hospital-primary']">{{ sale.invoice_no }}</td>
+                                <td :class="td">{{ sale.invoice_date?.slice(0, 10) }}</td>
+                                <td :class="td">
+                                    <b>{{ sale.customer_name }}</b>
+                                    <small v-if="sale.file_no || sale.customer_phone" class="block text-hospital-text-3">{{ [sale.file_no, sale.customer_phone].filter(Boolean).join(' — ') }}</small>
+                                </td>
+                                <td :class="[td, 'max-w-xs truncate']" :title="sale.items.map((i) => `${i.item_name} × ${num(i.qty)}`).join('، ')">{{ sale.items.map((i) => `${i.item_name} × ${num(i.qty)}`).join('، ') }}</td>
+                                <td :class="[td, 'font-mono']">{{ money(sale.subtotal) }}</td>
+                                <td :class="[td, 'font-mono']">{{ money(sale.discount) }}</td>
+                                <td :class="[td, 'font-mono font-bold text-hospital-success']">{{ money(sale.total) }}</td>
+                                <td :class="td">{{ salePayLabel(sale.pay_method) }}</td>
+                                <td :class="td">{{ sale.creator?.name ?? '—' }}</td>
+                                <td :class="td"><Link :href="showSale(sale.id).url" class="rounded-md border border-hospital-border px-2 py-1 text-xs">🖨 طباعة</Link></td>
+                            </tr>
+                            <tr v-if="!sales.invoices.data.length"><td colspan="10" class="p-8 text-center text-hospital-text-3">مفيش فواتير بيع في الفترة دي</td></tr>
+                        </tbody>
+                        <tfoot v-if="sales.invoices.data.length" class="font-bold">
+                            <tr>
+                                <td :class="td" colspan="4">إجمالي الفترة ({{ sales.totals.count }} فاتورة)</td>
+                                <td :class="[td, 'font-mono']">{{ money(sales.totals.subtotal) }}</td>
+                                <td :class="[td, 'font-mono']">{{ money(sales.totals.discount) }}</td>
+                                <td :class="[td, 'font-mono text-hospital-success']">{{ money(sales.totals.total) }}</td>
+                                <td :class="td" colspan="3" />
+                            </tr>
+                        </tfoot>
+                    </table>
+                    <div v-if="sales.invoices.last_page > 1" class="mt-3 flex flex-wrap gap-1">
+                        <button v-for="l in sales.invoices.links" :key="l.label" type="button" class="rounded border px-2.5 py-1 text-xs" :class="l.active ? 'bg-hospital-primary text-white' : ''" :disabled="!l.url" @click="goToPage(l.url, ['sales'])" v-html="l.label" />
+                    </div>
+                </div>
+            </template>
         </section>
 
         <!-- ═════ فواتير الشراء ═════ -->
@@ -646,6 +741,7 @@ const btn = 'rounded-lg px-4 py-2 text-sm font-semibold transition hover:brightn
         <!-- ═════ الإعدادات ═════ -->
         <SettingsTab v-else-if="tab === 'settings'" :lookups="lookups" :departments="options.departments" :units="options.units" />
 
+        <SalesInvoiceModal v-model="showSale" :lookups="lookups" :pay-methods="options.salesPayMethods" :departments="options.salesDepartments" />
         <PurchaseInvoiceModal v-if="canSeeCosts" v-model="showPurchase" :lookups="lookups" :pay-methods="options.payMethods" />
         <IssueModal v-model="showIssue" :lookups="lookups" :departments="options.departments" :eyes="options.eyes" :doctors="doctors" :insurance-companies="insuranceCompanies" />
         <SupplierPaymentModal v-if="canSeeCosts" v-model="showPay" :suppliers="purchaseSuppliers" :supplier-id="paySupplierId" />

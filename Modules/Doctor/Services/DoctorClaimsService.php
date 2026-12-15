@@ -571,7 +571,7 @@ class DoctorClaimsService
 
         $paymentRecords = $this->paymentsForPeriod($doctor->id, $from, $to)
             ->orderByDesc('paid_at')
-            ->get(['id', 'amount', 'paid_at', 'method', 'notes']);
+            ->get(['id', 'amount', 'paid_at', 'method', 'notes', 'treasury_entry_id']);
 
         $alreadyPaid = (float) $paymentRecords->sum('amount');
 
@@ -596,6 +596,7 @@ class DoctorClaimsService
                 'paid_at' => $p->paid_at->toDateString(),
                 'method' => $p->method,
                 'notes' => $p->notes,
+                'treasury_entry_id' => $p->treasury_entry_id,
             ])->values()->toArray(),
         ];
     }

@@ -6,13 +6,11 @@ use Illuminate\Database\Eloquent\Builder;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\BookingRevenueAccount;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
@@ -46,7 +44,6 @@ class AutoPostDevelopmentFeeAction
     public function __construct(
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
-        private readonly TreasuryService $treasuryService,
         private readonly BookingRevenueAccount $bookingRevenueAccount,
     ) {}
 
@@ -82,19 +79,8 @@ class AutoPostDevelopmentFeeAction
             'تاريخ الزيارة' => $date,
         ]);
 
-        // The transfer leaves the main till (1010), so it must show on the
-        // treasury screen as an outflow too — otherwise the screen and the
-        // ledger balance of 1010 disagree by the fee.
-        $this->treasuryService->record([
-            'type' => TreasuryType::Out,
-            'description' => $description,
-            'amount' => $fee,
-            'date' => $date,
-            'source' => JournalSource::AUTO_BOOKING,
-            'reference_no' => $booking->file_no,
-            'booking_id' => $booking->id,
-        ]);
-
+        // The transfer leaves the main till (1010): JournalService records the
+        // matching treasury outflow (CashTreasuryMirror).
         $this->journalService->record([
             'date' => $date,
             'description' => $description,
@@ -105,6 +91,7 @@ class AutoPostDevelopmentFeeAction
             'reference' => $booking->file_no,
             'idempotency_key' => $key,
             'cost_center' => CostCenter::Admin,
+            'booking_id' => $booking->id,
         ]);
 
         $this->postRevenueShare($booking, $fee);

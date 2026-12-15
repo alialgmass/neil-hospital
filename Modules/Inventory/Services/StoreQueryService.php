@@ -13,6 +13,7 @@ use Modules\Inventory\Models\InventoryCategory;
 use Modules\Inventory\Models\InventoryCompany;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\InventoryProduct;
+use Modules\Inventory\Models\ItemSalesInvoice;
 use Modules\Inventory\Models\LensExchange;
 use Modules\Inventory\Models\LensType;
 use Modules\Inventory\Models\PurchaseInvoice;
@@ -258,6 +259,59 @@ class StoreQueryService
             ->withQueryString();
     }
 
+    /**
+     * Item sales invoices for the store's sales tab.
+     *
+     * @param  array{search?: ?string, from?: ?string, to?: ?string}  $filters
+     */
+    public function salesInvoices(array $filters): LengthAwarePaginator
+    {
+        return $this->salesQuery($filters)
+            ->with(['items', 'creator:id,name'])
+            ->orderByDesc('invoice_date')
+            ->orderByDesc('created_at')
+            ->paginate(30, ['*'], 'spage')
+            ->withQueryString();
+    }
+
+    /**
+     * Period totals of the sales tab; profit only for users who may see costs.
+     *
+     * @param  array{search?: ?string, from?: ?string, to?: ?string}  $filters
+     * @return array{count: int, subtotal: float, discount: float, total: float, profit: ?float}
+     */
+    public function salesTotals(array $filters, bool $withProfit): array
+    {
+        $totals = $this->salesQuery($filters)->toBase()
+            ->selectRaw('COUNT(*) as count, COALESCE(SUM(subtotal), 0) as subtotal, COALESCE(SUM(discount), 0) as discount, COALESCE(SUM(total), 0) as total, COALESCE(SUM(cost_total), 0) as cost_total')
+            ->first();
+
+        return [
+            'count' => (int) $totals->count,
+            'subtotal' => (float) $totals->subtotal,
+            'discount' => (float) $totals->discount,
+            'total' => (float) $totals->total,
+            'profit' => $withProfit ? round((float) $totals->total - (float) $totals->cost_total, 2) : null,
+        ];
+    }
+
+    /**
+     * @param  array{search?: ?string, from?: ?string, to?: ?string}  $filters
+     * @return Builder<ItemSalesInvoice>
+     */
+    private function salesQuery(array $filters): Builder
+    {
+        return ItemSalesInvoice::query()
+            ->when($filters['from'] ?? null, fn (Builder $q, string $v) => $q->whereDate('invoice_date', '>=', $v))
+            ->when($filters['to'] ?? null, fn (Builder $q, string $v) => $q->whereDate('invoice_date', '<=', $v))
+            ->when($filters['search'] ?? null, fn (Builder $q, string $v) => $q->where(fn (Builder $w) => $w
+                ->where('invoice_no', 'like', "%{$v}%")
+                ->orWhere('customer_name', 'like', "%{$v}%")
+                ->orWhere('customer_phone', 'like', "%{$v}%")
+                ->orWhere('file_no', 'like', "%{$v}%")
+                ->orWhereHas('items', fn (Builder $i) => $i->where('item_name', 'like', "%{$v}%"))));
+    }
+
     /** @return Collection<int, Supplier> */
     public function suppliers(): Collection
     {
@@ -341,6 +395,6 @@ class StoreQueryService
             ->where('quantity', '>', 0)
             ->orderByRaw('expiry_date IS NULL')
             ->orderBy('expiry_date')
-            ->get(['id', 'name', 'code', 'power', 'cylinder', 'axis', 'lot_no', 'expiry_date', 'quantity', 'unit_cost', 'location', 'supplier_id']);
+            ->get(['id', 'name', 'code', 'power', 'cylinder', 'axis', 'lot_no', 'expiry_date', 'quantity', 'unit_cost', 'sell_price', 'location', 'supplier_id']);
     }
 }

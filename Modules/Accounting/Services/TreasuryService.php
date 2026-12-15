@@ -11,6 +11,7 @@ use Modules\Accounting\Actions\ReverseTreasuryEntryAction;
 use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Accounting\Repositories\Contracts\TreasuryRepositoryInterface;
+use Modules\Doctor\Actions\ApplyTreasuryVoucherToDoctorDuesAction;
 
 class TreasuryService
 {
@@ -18,6 +19,7 @@ class TreasuryService
         private readonly TreasuryRepositoryInterface $treasuryRepository,
         private readonly ReverseTreasuryEntryAction $reverseAction,
         private readonly PostManualTreasuryEntryAction $postManualEntry,
+        private readonly ApplyTreasuryVoucherToDoctorDuesAction $applyToDoctorDues,
     ) {}
 
     public function list(array $filters = [], int $perPage = 30): LengthAwarePaginator
@@ -46,6 +48,9 @@ class TreasuryService
 
             $this->postManualEntry->execute($entry);
 
+            // A payment voucher on a doctor's account is taken off that doctor's dues.
+            $this->applyToDoctorDues->execute($entry);
+
             return $entry;
         });
     }
@@ -66,8 +71,7 @@ class TreasuryService
         $entry = $this->assertEditable($id);
 
         return DB::transaction(function () use ($entry, $data): TreasuryEntry {
-            $this->reverseAction->execute($entry);
-            $this->postManualEntry->reverse($entry);
+            $this->reverseManual($entry);
 
             return $this->recordManual($data);
         });
@@ -83,16 +87,31 @@ class TreasuryService
     {
         $entry = $this->assertEditable($id);
 
-        DB::transaction(function () use ($entry): void {
-            $this->reverseAction->execute($entry);
-            $this->postManualEntry->reverse($entry);
-        });
+        DB::transaction(fn () => $this->reverseManual($entry));
     }
 
     /**
-     * Treasury movement statement with a running balance, sourced directly
-     * from treasury_entries (which also logs card/transfer movements, so it
-     * is not the same as the 1010 ledger).
+     * A voucher posted to the journal is reversed there — the reversal's
+     * treasury row comes from CashTreasuryMirror. A legacy row with no
+     * journal entry is offset on the treasury alone. A doctor payout the
+     * voucher settled is cancelled with it, giving the dues back.
+     */
+    private function reverseManual(TreasuryEntry $entry): void
+    {
+        $this->applyToDoctorDues->release($entry);
+
+        if ($entry->journal_entry_id !== null) {
+            $this->postManualEntry->reverse($entry);
+
+            return;
+        }
+
+        $this->reverseAction->execute($entry);
+    }
+
+    /**
+     * Treasury movement statement with a running balance, sourced from
+     * treasury_entries — a 1:1 mirror of the 1010 ledger (CashTreasuryMirror).
      */
     public function statement(?string $from = null, ?string $to = null): array
     {

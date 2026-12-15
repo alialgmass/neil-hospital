@@ -5,10 +5,8 @@ namespace Modules\Doctor\Actions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostDoctorPaymentAction;
-use Modules\Accounting\Actions\ReverseTreasuryEntryAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
-use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Admin\Services\ActivityLogService;
@@ -22,15 +20,15 @@ use Modules\Doctor\Services\DoctorClaimsService;
 
 /**
  * Cancels a payout recorded by mistake (a duplicate, or more than was due):
- * its journal entry and treasury outflow are reversed with their original
- * amounts, the dues it settled go back to pending, and the period's debt
- * deduction follows what is still paid. The payout stays as history.
+ * its journal entry is reversed with its original amount (a cash payout's
+ * treasury outflow follows the reversal via CashTreasuryMirror), the dues
+ * it settled go back to pending, and the period's debt deduction follows
+ * what is still paid. The payout stays as history.
  */
 class CancelDoctorPaymentAction
 {
     public function __construct(
         private readonly JournalService $journalService,
-        private readonly ReverseTreasuryEntryAction $reverseTreasuryEntry,
         private readonly SettleDoctorEntitlementsAction $settleDoctorEntitlements,
         private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
         private readonly DoctorClaimsService $doctorClaimsService,
@@ -38,15 +36,23 @@ class CancelDoctorPaymentAction
     ) {}
 
     /**
-     * @throws ValidationException when the payout is already cancelled
+     * @param  bool  $fromTreasury  the treasury voucher the payout came from is being edited or deleted
+     *
+     * @throws ValidationException when the payout is already cancelled, or came from a treasury voucher
      */
-    public function execute(DoctorPayment $payment): void
+    public function execute(DoctorPayment $payment, bool $fromTreasury = false): void
     {
-        DB::transaction(function () use ($payment): void {
+        DB::transaction(function () use ($payment, $fromTreasury): void {
             $payment = DoctorPayment::withTrashed()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
 
             if ($payment->trashed()) {
                 throw ValidationException::withMessages(['payment' => 'هذه الدفعة ملغاة بالفعل.']);
+            }
+
+            if ($payment->isFromTreasuryVoucher() && ! $fromTreasury) {
+                throw ValidationException::withMessages([
+                    'payment' => 'هذه الدفعة مسجلة من إيصال صرف خزينة — تُلغى بتعديل/حذف الإيصال من شاشة الخزينة.',
+                ]);
             }
 
             $doctor = Doctor::find($payment->doctor_id);
@@ -72,12 +78,6 @@ class CancelDoctorPaymentAction
                 );
             }
 
-            $outflow = $this->treasuryOutflow($payment, $voucherNo);
-
-            if ($outflow !== null) {
-                $this->reverseTreasuryEntry->execute($outflow);
-            }
-
             $payment->forceFill(['cancelled_by' => auth()->id()])->save();
             $payment->delete();
 
@@ -91,23 +91,6 @@ class CancelDoctorPaymentAction
                 description: "إلغاء صرف مستحقات للدكتور {$doctor?->name}: {$payment->amount} ج",
             );
         });
-    }
-
-    /**
-     * The payout's treasury outflow: by its voucher reference, or — for
-     * payouts made before the reference was stored — by the voucher number
-     * in its narration.
-     */
-    private function treasuryOutflow(DoctorPayment $payment, string $voucherNo): ?TreasuryEntry
-    {
-        return TreasuryEntry::query()
-            ->where('source', JournalSource::DOCTOR_PAYMENT->value)
-            ->whereNull('reversed_at')
-            ->whereNull('reversal_of_id')
-            ->where(fn ($query) => $query
-                ->where('reference_no', $voucherNo)
-                ->orWhere('description', 'like', "%{$voucherNo}%"))
-            ->first();
     }
 
     /**

@@ -322,7 +322,18 @@ class ItemSalesInvoiceTest extends TestCase
         $this->assertSame(10.0, (float) $drops->fresh()->quantity);
     }
 
-    public function test_index_lists_invoices_in_range_with_totals(): void
+    public function test_old_index_url_redirects_to_the_store_sales_tab_with_its_filters(): void
+    {
+        $this->actingAs($this->viewer)
+            ->get('/item-sales?from=2026-10-01&to=2026-10-31&search=محمد')
+            ->assertRedirect(route('inventory.index', ['tab' => 'sales', 's_from' => '2026-10-01', 's_to' => '2026-10-31', 's_search' => 'محمد']));
+
+        $this->actingAs($this->viewer)
+            ->get('/item-sales')
+            ->assertRedirect(route('inventory.index', ['tab' => 'sales']));
+    }
+
+    public function test_store_sales_tab_lists_invoices_in_range_with_totals_and_profit(): void
     {
         $drops = $this->makeItem('قطرة', 10, 20, 30);
 
@@ -330,16 +341,56 @@ class ItemSalesInvoiceTest extends TestCase
         $this->post('/item-sales', $this->payload([['item_id' => $drops->id, 'qty' => 2, 'unit_price' => 30]]));
         $this->post('/item-sales', $this->payload([['item_id' => $drops->id, 'qty' => 1, 'unit_price' => 30]], ['invoice_date' => '2026-09-01']));
 
-        $this->actingAs($this->viewer)
-            ->get('/item-sales?from=2026-10-01&to=2026-10-31')
+        Permission::firstOrCreate(['name' => 'inventory.costs.view', 'guard_name' => 'web']);
+        $this->storeKeeper->givePermissionTo('inventory.costs.view');
+
+        $this->actingAs($this->storeKeeper)
+            ->get('/inventory?tab=sales&s_from=2026-10-01&s_to=2026-10-31')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('inventory/ItemSales')
-                ->has('invoices.data', 1)
-                ->where('totals.count', 1)
-                ->where('totals.total', 60)
-                ->where('totals.profit', 20)
-                ->has('selectableItems', 1)
+                ->component('inventory/Store')
+                ->missing('sales')
+                ->where('salesFilters.s_from', '2026-10-01')
+                ->has('options.salesPayMethods', 3)
+                ->reloadOnly('sales', fn (Assert $reload) => $reload
+                    ->has('sales.invoices.data', 1)
+                    ->where('sales.invoices.data.0.items.0.item_name', 'قطرة')
+                    ->where('sales.totals.count', 1)
+                    ->where('sales.totals.total', 60)
+                    ->where('sales.totals.profit', 20)
+                )
+            );
+    }
+
+    public function test_store_sales_tab_hides_profit_without_cost_permission_and_filters_by_search(): void
+    {
+        $drops = $this->makeItem('قطرة', 10, 20, 30);
+
+        $this->actingAs($this->storeKeeper);
+        $this->post('/item-sales', $this->payload([['item_id' => $drops->id, 'qty' => 1, 'unit_price' => 30]]));
+        $this->post('/item-sales', $this->payload([['item_id' => $drops->id, 'qty' => 1, 'unit_price' => 30]], ['customer_name' => 'سارة حسن']));
+
+        $this->actingAs($this->viewer)
+            ->get('/inventory?tab=sales&s_from=2026-10-04&s_to=2026-10-04&s_search=سارة')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->reloadOnly('sales', fn (Assert $reload) => $reload
+                    ->has('sales.invoices.data', 1)
+                    ->where('sales.invoices.data.0.customer_name', 'سارة حسن')
+                    ->where('sales.totals.count', 1)
+                    ->where('sales.totals.profit', null)
+                )
+            );
+    }
+
+    public function test_sales_tab_defaults_to_today(): void
+    {
+        $this->actingAs($this->viewer)
+            ->get('/inventory')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('salesFilters.s_from', today()->toDateString())
+                ->where('salesFilters.s_to', today()->toDateString())
             );
     }
 

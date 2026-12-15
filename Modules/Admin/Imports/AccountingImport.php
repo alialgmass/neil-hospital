@@ -7,6 +7,7 @@ use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
+use Modules\Accounting\Services\CashTreasuryMirror;
 
 class AccountingImport implements ToCollection, WithHeadingRow
 {
@@ -41,7 +42,7 @@ class AccountingImport implements ToCollection, WithHeadingRow
                 continue;
             }
 
-            JournalEntry::create([
+            $entry = JournalEntry::create([
                 'date' => $date ?? now()->toDateString(),
                 'description' => $description,
                 'debit_account_id' => $debitAccount->id,
@@ -50,6 +51,8 @@ class AccountingImport implements ToCollection, WithHeadingRow
                 'reference' => $row['المرجع'] ?? $row['reference'] ?? null,
                 'source' => 'manual',
             ]);
+
+            app(CashTreasuryMirror::class)->mirror($entry);
 
             $this->created++;
         }

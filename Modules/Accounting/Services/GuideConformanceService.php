@@ -18,6 +18,8 @@ class GuideConformanceService
     /** The last daily run's failed checks, read by the alerts bell. */
     public const FAILURES_CACHE_KEY = 'accounting.integrity_failures';
 
+    public function __construct(private readonly CashTreasuryMirror $cashTreasuryMirror) {}
+
     /**
      * @return array<string, array{label:string, passed:bool, details:array<int, string>}>
      */
@@ -32,6 +34,7 @@ class GuideConformanceService
             'trial_balance' => $this->trialBalanceFoots(),
             'doctor_overpaid' => $this->noDoctorPaidAboveDues(),
             'item_sales' => $this->everyItemSaleHasRevenue(),
+            'treasury' => $this->treasuryMatchesCashLedger(),
             'review' => $this->linesAwaitingReview(),
         ];
     }
@@ -128,6 +131,23 @@ class GuideConformanceService
     /**
      * Every item sales invoice posted its revenue (Dr cash/bank / Cr 4210).
      */
+    /**
+     * The treasury screen is a mirror of 1010 (الخزنة الرئيسية): its
+     * balance must equal the account's ledger balance.
+     *
+     * @return array{label:string, passed:bool, details:array<int, string>}
+     */
+    private function treasuryMatchesCashLedger(): array
+    {
+        $comparison = $this->cashTreasuryMirror->compare();
+
+        $details = $comparison['difference'] === 0.0 ? [] : [
+            sprintf('رصيد الخزنة %.2f ≠ رصيد حساب 1010 %.2f (فرق %.2f)', $comparison['treasury'], $comparison['ledger'], $comparison['difference']),
+        ];
+
+        return ['label' => 'رصيد الخزنة = رصيد حساب 1010 في ميزان المراجعة', 'passed' => $details === [], 'details' => $details];
+    }
+
     private function everyItemSaleHasRevenue(): array
     {
         $posted = DB::table('journal_entries')
