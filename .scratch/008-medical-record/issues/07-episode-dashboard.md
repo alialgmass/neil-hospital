@@ -4,8 +4,8 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A shared form with some sections signed shows 'awaiting'.
-- [ ] Timeline is ordered by actual signed_at.
-- [ ] Two episodes of the same file_no stay separate.
+- [x] A shared form with some sections signed shows 'awaiting'.
+- [x] Timeline is ordered by actual signed_at.
+- [x] Two episodes of the same file_no stay separate.

@@ -18,6 +18,7 @@ class FormScreenService
         private readonly ResponsibilityResolver $responsibilities,
         private readonly MedicalRecordWorkflowService $workflow,
         private readonly SourceReferenceService $references,
+        private readonly SectionDataPipeline $pipeline,
     ) {}
 
     /**
@@ -70,7 +71,7 @@ class FormScreenService
         return [
             ...$definition->toArray(),
             'status' => $row?->status->value ?? 'draft',
-            'data' => $row?->data ?? (object) [],
+            'data' => (object) ($row?->isSigned() ? $this->pipeline->hydrate($instance, $definition, $row->data ?? []) : ($row?->data ?? [])),
             'data_version' => $row?->data_version ?? 0,
             'submitted_at' => $row?->submitted_at?->toIso8601String(),
             'signed_at' => $row?->signed_at?->toIso8601String(),

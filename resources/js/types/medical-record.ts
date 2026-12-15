@@ -12,8 +12,22 @@ export interface MedicalFormSummary {
     revision: string;
     status: FormStatus;
     can_start: boolean;
-    awaiting?: string[];
+    awaiting: string[];
     instances: { id: string; sequence_no: number; status: FormStatus }[];
+}
+
+export interface TimelineEvent {
+    at: string;
+    type: 'signature' | 'tracking';
+    action: string;
+    action_label: string;
+    form_code: string;
+    form_name: string | null;
+    instance_id: string | null;
+    section_title: string | null;
+    user_name: string;
+    reason: string | null;
+    out_of_sequence: boolean;
 }
 
 export interface EpisodeSummary {
@@ -29,6 +43,8 @@ export interface EpisodeSummary {
     discharged_at?: string | null;
     progress: { completed: number; total: number };
     forms: MedicalFormSummary[];
+    missing_signatures: { label: string; count: number }[];
+    timeline: TimelineEvent[];
 }
 
 export interface MedicalRecordTabData {

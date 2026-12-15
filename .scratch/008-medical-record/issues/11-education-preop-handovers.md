@@ -4,6 +4,6 @@
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent (FM-11 receiver role pending owner answer — defaults to OR nursing)
+**Status:** done
 
-- [ ] Each party can sign only its own section.
+- [x] Each party can sign only its own section.

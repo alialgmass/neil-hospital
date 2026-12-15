@@ -122,6 +122,20 @@ function openEpisode(bookingId: string): void {
                 </div>
             </header>
 
+            <div
+                v-if="episode.missing_signatures.length"
+                class="flex flex-wrap gap-2 border-b border-hospital-border px-4 py-2 text-xs"
+            >
+                <span class="text-hospital-text-3">توقيعات ناقصة:</span>
+                <span
+                    v-for="item in episode.missing_signatures"
+                    :key="item.label"
+                    class="rounded-full bg-hospital-warning/10 px-2 py-0.5 text-hospital-warning"
+                >
+                    {{ item.label }}: {{ item.count }}
+                </span>
+            </div>
+
             <table class="w-full text-sm">
                 <thead class="bg-hospital-bg text-xs text-hospital-text-3">
                     <tr>
@@ -196,6 +210,46 @@ function openEpisode(bookingId: string): void {
                     </tr>
                 </tbody>
             </table>
+
+            <details class="border-t border-hospital-border px-4 py-3 text-sm">
+                <summary class="cursor-pointer font-medium text-hospital-text">
+                    السجل الزمني ({{ episode.timeline.length }})
+                </summary>
+                <ol class="mt-3 space-y-2 border-s border-hospital-border ps-4">
+                    <li
+                        v-for="(event, index) in episode.timeline"
+                        :key="index"
+                        class="text-xs"
+                    >
+                        <span
+                            class="font-mono text-hospital-text-3"
+                            dir="ltr"
+                            >{{ formatDateTime(event.at) }}</span
+                        >
+                        — <b>{{ event.action_label }}</b>
+                        {{ event.form_name }}
+                        <span v-if="event.section_title"
+                            >({{ event.section_title }})</span
+                        >
+                        — {{ event.user_name }}
+                        <span v-if="event.reason" class="text-hospital-text-3">
+                            — {{ event.reason }}</span
+                        >
+                        <span
+                            v-if="event.out_of_sequence"
+                            class="text-hospital-warning"
+                        >
+                            — خارج التسلسل</span
+                        >
+                    </li>
+                    <li
+                        v-if="episode.timeline.length === 0"
+                        class="text-xs text-hospital-text-3"
+                    >
+                        لا توجد أحداث بعد
+                    </li>
+                </ol>
+            </details>
         </section>
     </div>
 </template>

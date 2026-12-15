@@ -6,4 +6,4 @@
 
 **Status:** needs-info
 
-- [ ] Only manage users can write it until reassigned.
+- [x] Only manage users can write it until reassigned.

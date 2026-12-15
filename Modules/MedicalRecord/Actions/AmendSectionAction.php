@@ -14,6 +14,7 @@ use Modules\MedicalRecord\Models\FormInstance;
 use Modules\MedicalRecord\Models\FormSection;
 use Modules\MedicalRecord\Models\Signature;
 use Modules\MedicalRecord\Services\ResponsibilityResolver;
+use Modules\MedicalRecord\Services\SectionDataPipeline;
 
 /**
  * Corrects a signed section. The original signature row keeps the previous
@@ -25,6 +26,7 @@ class AmendSectionAction
     public function __construct(
         private readonly ResponsibilityResolver $responsibilities,
         private readonly ActivityLogService $activityLog,
+        private readonly SectionDataPipeline $pipeline,
     ) {}
 
     /**
@@ -52,12 +54,13 @@ class AmendSectionAction
                     throw ValidationException::withMessages(['section' => 'لا يمكن تصحيح قسم لم يوقّع بعد.']);
                 }
 
-                $previous = $section->data ?? [];
-                $merged = array_replace($previous, $data);
+                $previous = $this->pipeline->hydrate($instance, $definition, $section->data ?? []);
+                $merged = $this->pipeline->derive($instance, $definition, array_replace($previous, $data));
+                $stored = $this->pipeline->writeThrough($instance, $definition, $merged);
 
                 $section->update([
                     'status' => SectionStatus::Amended,
-                    'data' => $merged,
+                    'data' => $stored,
                     'data_version' => $section->data_version + 1,
                 ]);
 

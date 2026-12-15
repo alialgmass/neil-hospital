@@ -8,7 +8,9 @@ use Modules\Booking\Models\Booking;
 use Modules\MedicalRecord\Actions\OpenEpisodeAction;
 use Modules\MedicalRecord\Catalog\FormCatalog;
 use Modules\MedicalRecord\Catalog\FormDefinition;
+use Modules\MedicalRecord\Catalog\SectionDefinition;
 use Modules\MedicalRecord\Enums\FormInstanceStatus;
+use Modules\MedicalRecord\Enums\MedicalResponsibility;
 use Modules\MedicalRecord\Models\Episode;
 use Modules\MedicalRecord\Models\FormInstance;
 
@@ -32,7 +34,7 @@ class MedicalRecordDashboardService
 
         $episodes = Episode::query()
             ->whereIn('booking_id', $bookings->pluck('id'))
-            ->with(['formInstances.sections', 'booking:id,patient_name,file_no,service_name'])
+            ->with(['formInstances.sections.signatures', 'trackingEntries', 'booking:id,patient_name,file_no,service_name'])
             ->orderByDesc('admitted_at')
             ->get();
 
@@ -65,6 +67,7 @@ class MedicalRecordDashboardService
             return [
                 ...$form->toArray(),
                 'status' => $this->formStatus($form, $instances)->value,
+                'awaiting' => $this->unsignedSections($form, $instances)->map(fn (SectionDefinition $s) => $this->responsibilityLabel($s))->unique()->values()->all(),
                 'can_start' => $user !== null && $episode->acceptsChanges() && $this->responsibilities->canStart($user, $form),
                 'instances' => $instances->map(fn (FormInstance $instance) => [
                     'id' => $instance->id,
@@ -75,6 +78,12 @@ class MedicalRecordDashboardService
         })->values();
 
         $fillable = $forms->where('kind', 'form');
+
+        $missing = collect(FormCatalog::all())
+            ->flatMap(fn (FormDefinition $form) => $this->unsignedSections($form, ($instancesByCode[$form->code] ?? collect())))
+            ->countBy(fn (SectionDefinition $s) => $this->responsibilityLabel($s))
+            ->map(fn (int $count, string $label) => ['label' => $label, 'count' => $count])
+            ->values();
 
         return [
             'id' => $episode->id,
@@ -92,7 +101,87 @@ class MedicalRecordDashboardService
                 'total' => $fillable->count(),
             ],
             'forms' => $forms->all(),
+            'missing_signatures' => $missing->all(),
+            'timeline' => $this->timeline($episode),
         ];
+    }
+
+    /**
+     * Required sections still unsigned in started, non-cancelled instances.
+     *
+     * @param  Collection<int, FormInstance>  $instances
+     * @return Collection<int, SectionDefinition>
+     */
+    private function unsignedSections(FormDefinition $form, Collection $instances): Collection
+    {
+        return $instances
+            ->reject->isCancelled()
+            ->flatMap(function (FormInstance $instance) use ($form) {
+                $signed = $instance->sections->filter->isSigned()->pluck('section_key')->all();
+
+                return collect($form->sections)->filter(fn (SectionDefinition $s) => $s->required && ! $s->appendOnly && ! in_array($s->key, $signed, true));
+            })
+            ->values();
+    }
+
+    private function responsibilityLabel(SectionDefinition $section): string
+    {
+        return collect($section->responsibilities)->map(fn (MedicalResponsibility $r) => $r->label())->implode(' / ');
+    }
+
+    /**
+     * Chronological events by actual server time: signatures, amendments,
+     * overrides and file transfers. Workflow times are not events.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function timeline(Episode $episode): array
+    {
+        $events = collect();
+
+        foreach ($episode->formInstances as $instance) {
+            $form = FormCatalog::find($instance->form_code);
+
+            foreach ($instance->sections as $section) {
+                foreach ($section->signatures as $signature) {
+                    $events->push([
+                        'at' => $signature->signed_at,
+                        'type' => 'signature',
+                        'action' => $signature->action->value,
+                        'action_label' => $signature->action->label(),
+                        'form_code' => $instance->form_code,
+                        'form_name' => $form?->nameAr,
+                        'instance_id' => $instance->id,
+                        'section_title' => $form?->section($section->section_key)?->title,
+                        'user_name' => $signature->user_name,
+                        'reason' => $signature->reason,
+                        'out_of_sequence' => $signature->out_of_sequence,
+                    ]);
+                }
+            }
+        }
+
+        foreach ($episode->trackingEntries as $entry) {
+            $events->push([
+                'at' => $entry->moved_at,
+                'type' => 'tracking',
+                'action' => 'transfer',
+                'action_label' => 'نقل الملف',
+                'form_code' => 'NIC-MR-FM-27',
+                'form_name' => 'تتبع الملف الطبي',
+                'instance_id' => null,
+                'section_title' => "{$entry->from_location} ← {$entry->to_location}",
+                'user_name' => "{$entry->delivered_by_name} ← {$entry->received_by_name}",
+                'reason' => $entry->notes,
+                'out_of_sequence' => false,
+            ]);
+        }
+
+        return $events
+            ->sortBy(fn (array $event) => $event['at']->getTimestamp())
+            ->values()
+            ->map(fn (array $event) => [...$event, 'at' => $event['at']->toIso8601String()])
+            ->all();
     }
 
     /**

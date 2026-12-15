@@ -4,6 +4,6 @@
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Non-anesthesiologists get 403.
+- [x] Non-anesthesiologists get 403.

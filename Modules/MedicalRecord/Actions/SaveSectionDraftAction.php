@@ -9,6 +9,7 @@ use Modules\MedicalRecord\Catalog\SectionDefinition;
 use Modules\MedicalRecord\Enums\SectionStatus;
 use Modules\MedicalRecord\Models\FormInstance;
 use Modules\MedicalRecord\Models\FormSection;
+use Modules\MedicalRecord\Services\SectionDataPipeline;
 
 /**
  * Saves a section draft immediately. Signed sections are locked: changing them
@@ -16,6 +17,8 @@ use Modules\MedicalRecord\Models\FormSection;
  */
 class SaveSectionDraftAction
 {
+    public function __construct(private readonly SectionDataPipeline $pipeline) {}
+
     /**
      * @param  array<string, mixed>  $data
      */
@@ -35,7 +38,7 @@ class SaveSectionDraftAction
             }
 
             $section->update([
-                'data' => array_replace($section->data ?? [], $data),
+                'data' => $this->pipeline->derive($instance, $definition, array_replace($section->data ?? [], $data)),
                 'submitted_at' => now(),
                 'submitted_by' => $user->id,
             ]);

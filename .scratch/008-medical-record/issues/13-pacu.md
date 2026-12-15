@@ -4,6 +4,6 @@
 
 **Blocked by:** 12
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Aldrete totals are computed by the server, not trusted from the client.
+- [x] Aldrete totals are computed by the server, not trusted from the client.

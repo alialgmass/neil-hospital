@@ -16,6 +16,7 @@ use Modules\MedicalRecord\Models\FormSection;
 use Modules\MedicalRecord\Models\Signature;
 use Modules\MedicalRecord\Services\MedicalRecordWorkflowService;
 use Modules\MedicalRecord\Services\ResponsibilityResolver;
+use Modules\MedicalRecord\Services\SectionDataPipeline;
 
 /**
  * Signs a section now. submitted_at / signed_at are the server clock; the
@@ -30,6 +31,7 @@ class SignSectionAction
         private readonly MedicalRecordWorkflowService $workflow,
         private readonly ResponsibilityResolver $responsibilities,
         private readonly ActivityLogService $activityLog,
+        private readonly SectionDataPipeline $pipeline,
     ) {}
 
     /**
@@ -63,10 +65,10 @@ class SignSectionAction
         );
         $section = FormSection::query()->whereKey($section->id)->lockForUpdate()->firstOrFail();
 
-        $merged = array_replace($section->data ?? [], $data);
+        $merged = $this->pipeline->derive($instance, $definition, array_replace($section->data ?? [], $data));
 
         if ($section->isSigned()) {
-            if ($merged != ($section->data ?? [])) {
+            if ($this->pipeline->strip($instance, $definition, $merged) != ($section->data ?? [])) {
                 throw ValidationException::withMessages(['section' => 'هذا القسم موقّع بالفعل. استخدم «تصحيح» لتعديله مع ذكر السبب.']);
             }
 
@@ -75,10 +77,11 @@ class SignSectionAction
 
         $now = now();
         $schedule = $this->workflow->schedule($instance->episode, $definition);
+        $stored = $this->pipeline->writeThrough($instance, $definition, $merged);
 
         $section->update([
             'status' => SectionStatus::Signed,
-            'data' => $merged,
+            'data' => $stored,
             'data_version' => $section->data_version + 1,
             'submitted_at' => $now,
             'submitted_by' => $user->id,

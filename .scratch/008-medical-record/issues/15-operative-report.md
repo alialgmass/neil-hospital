@@ -4,6 +4,6 @@
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Signing FM-18 updates the existing Surgery row; no second surgery row; no op_report copy in section data.
+- [x] Signing FM-18 updates the existing Surgery row; no second surgery row; no op_report copy in section data.

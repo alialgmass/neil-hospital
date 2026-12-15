@@ -4,6 +4,6 @@
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] OR nurse is refused on admission-office forms (FM-23).
+- [x] OR nurse is refused on admission-office forms (FM-23).
