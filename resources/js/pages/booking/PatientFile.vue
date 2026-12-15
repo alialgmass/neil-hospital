@@ -16,14 +16,19 @@ import {
 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import FileNoBarcode from '@/components/booking/FileNoBarcode.vue';
+import MedicalRecordTab from '@/components/medical-record/MedicalRecordTab.vue';
 import Badge from '@/components/shared/Badge.vue';
 import Modal from '@/components/shared/Modal.vue';
-import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
+import {
+    NO_PERMISSION_TITLE,
+    usePermissions,
+} from '@/composables/usePermissions';
 import { formatDate } from '@/lib/date';
 import EyeSideSelector from '@/pages/booking/Partials/EyeSideSelector.vue';
 import { archive } from '@/routes';
 import booking from '@/routes/booking';
 import examinations from '@/routes/examinations';
+import type { MedicalRecordTabData } from '@/types/medical-record';
 
 interface Patient {
     name: string;
@@ -123,6 +128,7 @@ const props = defineProps<{
     patient: Patient | null;
     bookings: Booking[];
     transfer_services: { id: string; name: string; dept: string }[];
+    medical_record?: MedicalRecordTabData | null;
 }>();
 
 // Most recent visit — used to print the barcode label, same page/design as the booking barcode.
@@ -132,6 +138,15 @@ const latestBooking = computed(() => props.bookings[0] ?? null);
 const { can } = usePermissions();
 const canViewPrices = computed(() => can('booking.view_prices'));
 const canTransfer = computed(() => can('transfer_medical_record'));
+
+// ── Tabs ──
+const tabs = computed(() => [
+    { key: 'visits', label: 'الزيارات' },
+    ...(props.medical_record
+        ? [{ key: 'medical_record', label: 'الملف الطبي' }]
+        : []),
+]);
+const activeTab = ref<string>('visits');
 
 // ── Transfer to Operation (Surgery/Lasik/Laser) ──
 const showTransferModal = ref(false);
@@ -162,9 +177,7 @@ function openTransfer(b: Booking) {
 }
 
 const filteredTransferServices = computed(() =>
-    props.transfer_services.filter(
-        (s) => s.dept === transferForm.value.dept,
-    ),
+    props.transfer_services.filter((s) => s.dept === transferForm.value.dept),
 );
 
 function onTransferDeptChange() {
@@ -406,360 +419,426 @@ function isImage(mime: string): boolean {
         </div>
     </div>
 
-    <!-- No bookings -->
-    <div
-        v-if="bookings.length === 0"
-        class="no-print rounded-xl border border-hospital-border bg-white p-8 text-center text-hospital-text-3"
+    <!-- Tabs -->
+    <nav
+        class="no-print mb-4 flex flex-wrap gap-1 rounded-xl border border-hospital-border bg-hospital-bg p-1"
+        role="tablist"
     >
-        لا توجد زيارات مسجلة لهذا الملف
-    </div>
-
-    <!-- Visit Timeline -->
-    <div class="no-print space-y-4">
-        <div
-            v-for="booking in bookings"
-            :key="booking.id"
-            class="overflow-hidden rounded-xl border border-hospital-border bg-white shadow-sm"
+        <button
+            v-for="tab in tabs"
+            :key="tab.key"
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === tab.key"
+            class="rounded-lg px-4 py-1.5 text-sm font-semibold"
+            :class="
+                activeTab === tab.key
+                    ? 'bg-white text-hospital-primary shadow'
+                    : 'text-hospital-text-3'
+            "
+            @click="activeTab = tab.key"
         >
-            <!-- Visit Header -->
+            {{ tab.label }}
+        </button>
+    </nav>
+
+    <template v-if="activeTab === 'visits'">
+        <!-- No bookings -->
+        <div
+            v-if="bookings.length === 0"
+            class="no-print rounded-xl border border-hospital-border bg-white p-8 text-center text-hospital-text-3"
+        >
+            لا توجد زيارات مسجلة لهذا الملف
+        </div>
+
+        <!-- Visit Timeline -->
+        <div class="no-print space-y-4">
             <div
-                class="flex items-center justify-between border-b border-hospital-border bg-hospital-bg px-4 py-3"
+                v-for="booking in bookings"
+                :key="booking.id"
+                class="overflow-hidden rounded-xl border border-hospital-border bg-white shadow-sm"
             >
-                <div class="flex items-center gap-2">
-                    <component
-                        :is="deptIcons[booking.dept] ?? Stethoscope"
-                        class="h-4 w-4 text-hospital-primary"
-                    />
-                    <span class="font-semibold text-hospital-text">{{
-                        deptLabels[booking.dept] ?? booking.dept
-                    }}</span>
-                    <span class="text-sm text-hospital-text-3"
-                        >— {{ booking.service_name ?? '—' }}</span
-                    >
-                </div>
-                <div class="flex items-center gap-3">
-                    <span
-                        class="rounded-full px-2 py-0.5 text-xs font-medium"
-                        :class="
-                            payStatusColors[booking.pay_status] ??
-                            'bg-hospital-text-3 text-white'
-                        "
-                    >
-                        {{
-                            payStatusLabels[booking.pay_status] ??
-                            booking.pay_status
-                        }}
-                    </span>
-                    <span v-if="canViewPrices" class="text-sm font-medium text-hospital-text"
-                        >{{ fmt(booking.price) }} ج.م</span
-                    >
-                    <span class="text-xs text-hospital-text-3">{{
-                        fmtDate(booking.visit_date)
-                    }}</span>
-                    <a
-                        v-if="can('examinations.view')"
-                        :href="examinations.booking(booking.id).url"
-                        class="flex items-center gap-1 rounded-lg border border-hospital-border px-2 py-1 text-xs font-medium text-hospital-primary transition-colors hover:bg-hospital-primary/10"
-                    >
-                        الفحص الطبي
-                    </a>
-                    <button
-                        v-if="canTransferBooking(booking)"
-                        type="button"
-                        class="flex items-center gap-1 rounded-lg border border-hospital-border px-2 py-1 text-xs font-medium text-hospital-primary transition-colors hover:bg-hospital-primary/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                        :disabled="!canTransfer"
-                        :title="canTransfer ? 'تحويل إلى عملية' : NO_PERMISSION_TITLE"
-                        @click="openTransfer(booking)"
-                    >
-                        <ArrowLeftRight class="h-3.5 w-3.5" />
-                        تحويل
-                    </button>
-                </div>
-            </div>
-
-            <div class="space-y-3 p-4">
-                <!-- Doctor -->
-                <div v-if="booking.doctor" class="text-sm">
-                    <span class="text-hospital-text-3">الطبيب: </span>
-                    <span class="font-medium">{{ booking.doctor.name }}</span>
-                </div>
-
-                <!-- Eye side / analysis type -->
-                <div v-if="booking.eye_side" class="text-sm">
-                    <span class="text-hospital-text-3">العين: </span>
-                    <span class="font-medium">{{
-                        eyeSideLabels[booking.eye_side] ?? booking.eye_side
-                    }}</span>
-                </div>
-                <div v-if="booking.analysis_type" class="text-sm">
-                    <span class="text-hospital-text-3">نوع التحليل: </span>
-                    <span class="font-medium capitalize">{{ booking.analysis_type }}</span>
-                </div>
-                <div v-if="booking.analysis_notes" class="text-sm">
-                    <span class="text-hospital-text-3">ملاحظات التحليل: </span>
-                    <span>{{ booking.analysis_notes }}</span>
-                </div>
-
-                <!-- Visit note -->
-                <div v-if="booking.visit_note" class="text-sm">
-                    <span class="text-hospital-text-3">ملاحظات: </span>
-                    <span>{{ booking.visit_note }}</span>
-                </div>
-
-                <!-- Cancellation reason -->
+                <!-- Visit Header -->
                 <div
-                    v-if="booking.cancel_reason"
-                    class="text-sm text-hospital-danger"
+                    class="flex items-center justify-between border-b border-hospital-border bg-hospital-bg px-4 py-3"
                 >
-                    <span class="text-hospital-text-3">سبب الإلغاء: </span>
-                    <span>{{ booking.cancel_reason }}</span>
-                </div>
-
-                <!-- Financial breakdown -->
-                <div
-                    class="grid grid-cols-2 gap-2 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm sm:grid-cols-4"
-                >
-                    <div>
-                        <p class="text-xs text-hospital-text-3">طريقة الدفع</p>
-                        <p class="font-medium">
-                            {{
-                                payMethodLabels[booking.pay_method] ??
-                                booking.pay_method
-                            }}
-                        </p>
+                    <div class="flex items-center gap-2">
+                        <component
+                            :is="deptIcons[booking.dept] ?? Stethoscope"
+                            class="h-4 w-4 text-hospital-primary"
+                        />
+                        <span class="font-semibold text-hospital-text">{{
+                            deptLabels[booking.dept] ?? booking.dept
+                        }}</span>
+                        <span class="text-sm text-hospital-text-3"
+                            >— {{ booking.service_name ?? '—' }}</span
+                        >
                     </div>
-                    <div>
-                        <p class="text-xs text-hospital-text-3">الخصم</p>
-                        <p class="font-medium">
-                            {{ fmt(booking.discount ?? 0) }} ج
-                        </p>
-                    </div>
-                    <div v-if="Number(booking.ins_amount) > 0">
-                        <p class="text-xs text-hospital-text-3">حصة التأمين</p>
-                        <p class="font-medium">
-                            {{ fmt(booking.ins_amount) }} ج
-                        </p>
-                    </div>
-                    <div>
-                        <p class="text-xs text-hospital-text-3">المدفوع</p>
-                        <p class="font-medium">
-                            {{ fmt(booking.paid_amount ?? 0) }} ج
-                        </p>
-                    </div>
-                    <div>
-                        <p class="text-xs text-hospital-text-3">
-                            الصافي المستحق
-                        </p>
-                        <p class="font-medium">
-                            {{ fmt(netAmount(booking)) }} ج
-                        </p>
-                    </div>
-                    <div v-if="remainingAmount(booking) > 0">
-                        <p class="text-xs text-hospital-danger">المتبقي</p>
-                        <p class="font-medium text-hospital-danger">
-                            {{ fmt(remainingAmount(booking)) }} ج
-                        </p>
-                    </div>
-                </div>
-
-                <!-- Insurance claim -->
-                <div
-                    v-if="booking.insurance_claim"
-                    class="space-y-1 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm"
-                >
-                    <p
-                        class="flex items-center gap-1.5 font-medium text-hospital-primary"
-                    >
-                        <ShieldCheck class="h-3.5 w-3.5" />
-                        مطالبة التأمين
-                        <Badge
-                            :variant="
-                                claimStatusVariants[
-                                    booking.insurance_claim.status
-                                ] as any
+                    <div class="flex items-center gap-3">
+                        <span
+                            class="rounded-full px-2 py-0.5 text-xs font-medium"
+                            :class="
+                                payStatusColors[booking.pay_status] ??
+                                'bg-hospital-text-3 text-white'
                             "
                         >
                             {{
-                                claimStatusLabels[
-                                    booking.insurance_claim.status
-                                ]
+                                payStatusLabels[booking.pay_status] ??
+                                booking.pay_status
                             }}
-                        </Badge>
-                    </p>
-                    <div v-if="booking.insurance_claim.company">
-                        <span class="text-hospital-text-3">شركة التأمين: </span
-                        >{{ booking.insurance_claim.company.name }}
-                    </div>
-                    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <div>
-                            <span class="text-hospital-text-3"
-                                >قيمة الفاتورة: </span
-                            >{{ fmt(booking.insurance_claim.invoice_amount) }} ج
-                        </div>
-                        <div>
-                            <span class="text-hospital-text-3"
-                                >حصة التأمين: </span
-                            >{{
-                                fmt(booking.insurance_claim.insurance_share)
-                            }}
-                            ج
-                        </div>
-                        <div>
-                            <span class="text-hospital-text-3">حصة المريض: </span
-                            >{{ fmt(booking.insurance_claim.patient_share) }} ج
-                        </div>
-                        <div>
-                            <span class="text-hospital-text-3">المحصّل: </span
-                            >{{ fmt(booking.insurance_claim.paid_amount) }} ج
-                        </div>
-                    </div>
-                    <div v-if="booking.insurance_claim.claim_reference">
-                        <span class="text-hospital-text-3">مرجع المطالبة: </span
-                        >{{ booking.insurance_claim.claim_reference }}
+                        </span>
+                        <span
+                            v-if="canViewPrices"
+                            class="text-sm font-medium text-hospital-text"
+                            >{{ fmt(booking.price) }} ج.م</span
+                        >
+                        <span class="text-xs text-hospital-text-3">{{
+                            fmtDate(booking.visit_date)
+                        }}</span>
+                        <a
+                            v-if="can('examinations.view')"
+                            :href="examinations.booking(booking.id).url"
+                            class="flex items-center gap-1 rounded-lg border border-hospital-border px-2 py-1 text-xs font-medium text-hospital-primary transition-colors hover:bg-hospital-primary/10"
+                        >
+                            الفحص الطبي
+                        </a>
+                        <button
+                            v-if="canTransferBooking(booking)"
+                            type="button"
+                            class="flex items-center gap-1 rounded-lg border border-hospital-border px-2 py-1 text-xs font-medium text-hospital-primary transition-colors hover:bg-hospital-primary/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                            :disabled="!canTransfer"
+                            :title="
+                                canTransfer
+                                    ? 'تحويل إلى عملية'
+                                    : NO_PERMISSION_TITLE
+                            "
+                            @click="openTransfer(booking)"
+                        >
+                            <ArrowLeftRight class="h-3.5 w-3.5" />
+                            تحويل
+                        </button>
                     </div>
                 </div>
 
-                <!-- Clinic Sheet -->
-                <div
-                    v-if="booking.clinic_sheet"
-                    class="space-y-1 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm"
-                >
-                    <p class="font-medium text-hospital-primary">
-                        ورقة الكشف الطبي
-                    </p>
-                    <div v-if="booking.clinic_sheet.chief_complaint">
-                        <span class="text-hospital-text-3">الشكوى: </span
-                        >{{ booking.clinic_sheet.chief_complaint }}
+                <div class="space-y-3 p-4">
+                    <!-- Doctor -->
+                    <div v-if="booking.doctor" class="text-sm">
+                        <span class="text-hospital-text-3">الطبيب: </span>
+                        <span class="font-medium">{{
+                            booking.doctor.name
+                        }}</span>
                     </div>
+
+                    <!-- Eye side / analysis type -->
+                    <div v-if="booking.eye_side" class="text-sm">
+                        <span class="text-hospital-text-3">العين: </span>
+                        <span class="font-medium">{{
+                            eyeSideLabels[booking.eye_side] ?? booking.eye_side
+                        }}</span>
+                    </div>
+                    <div v-if="booking.analysis_type" class="text-sm">
+                        <span class="text-hospital-text-3">نوع التحليل: </span>
+                        <span class="font-medium capitalize">{{
+                            booking.analysis_type
+                        }}</span>
+                    </div>
+                    <div v-if="booking.analysis_notes" class="text-sm">
+                        <span class="text-hospital-text-3"
+                            >ملاحظات التحليل:
+                        </span>
+                        <span>{{ booking.analysis_notes }}</span>
+                    </div>
+
+                    <!-- Visit note -->
+                    <div v-if="booking.visit_note" class="text-sm">
+                        <span class="text-hospital-text-3">ملاحظات: </span>
+                        <span>{{ booking.visit_note }}</span>
+                    </div>
+
+                    <!-- Cancellation reason -->
+                    <div
+                        v-if="booking.cancel_reason"
+                        class="text-sm text-hospital-danger"
+                    >
+                        <span class="text-hospital-text-3">سبب الإلغاء: </span>
+                        <span>{{ booking.cancel_reason }}</span>
+                    </div>
+
+                    <!-- Financial breakdown -->
+                    <div
+                        class="grid grid-cols-2 gap-2 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm sm:grid-cols-4"
+                    >
+                        <div>
+                            <p class="text-xs text-hospital-text-3">
+                                طريقة الدفع
+                            </p>
+                            <p class="font-medium">
+                                {{
+                                    payMethodLabels[booking.pay_method] ??
+                                    booking.pay_method
+                                }}
+                            </p>
+                        </div>
+                        <div>
+                            <p class="text-xs text-hospital-text-3">الخصم</p>
+                            <p class="font-medium">
+                                {{ fmt(booking.discount ?? 0) }} ج
+                            </p>
+                        </div>
+                        <div v-if="Number(booking.ins_amount) > 0">
+                            <p class="text-xs text-hospital-text-3">
+                                حصة التأمين
+                            </p>
+                            <p class="font-medium">
+                                {{ fmt(booking.ins_amount) }} ج
+                            </p>
+                        </div>
+                        <div>
+                            <p class="text-xs text-hospital-text-3">المدفوع</p>
+                            <p class="font-medium">
+                                {{ fmt(booking.paid_amount ?? 0) }} ج
+                            </p>
+                        </div>
+                        <div>
+                            <p class="text-xs text-hospital-text-3">
+                                الصافي المستحق
+                            </p>
+                            <p class="font-medium">
+                                {{ fmt(netAmount(booking)) }} ج
+                            </p>
+                        </div>
+                        <div v-if="remainingAmount(booking) > 0">
+                            <p class="text-xs text-hospital-danger">المتبقي</p>
+                            <p class="font-medium text-hospital-danger">
+                                {{ fmt(remainingAmount(booking)) }} ج
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Insurance claim -->
+                    <div
+                        v-if="booking.insurance_claim"
+                        class="space-y-1 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm"
+                    >
+                        <p
+                            class="flex items-center gap-1.5 font-medium text-hospital-primary"
+                        >
+                            <ShieldCheck class="h-3.5 w-3.5" />
+                            مطالبة التأمين
+                            <Badge
+                                :variant="
+                                    claimStatusVariants[
+                                        booking.insurance_claim.status
+                                    ] as any
+                                "
+                            >
+                                {{
+                                    claimStatusLabels[
+                                        booking.insurance_claim.status
+                                    ]
+                                }}
+                            </Badge>
+                        </p>
+                        <div v-if="booking.insurance_claim.company">
+                            <span class="text-hospital-text-3"
+                                >شركة التأمين: </span
+                            >{{ booking.insurance_claim.company.name }}
+                        </div>
+                        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <div>
+                                <span class="text-hospital-text-3"
+                                    >قيمة الفاتورة: </span
+                                >{{
+                                    fmt(booking.insurance_claim.invoice_amount)
+                                }}
+                                ج
+                            </div>
+                            <div>
+                                <span class="text-hospital-text-3"
+                                    >حصة التأمين: </span
+                                >{{
+                                    fmt(booking.insurance_claim.insurance_share)
+                                }}
+                                ج
+                            </div>
+                            <div>
+                                <span class="text-hospital-text-3"
+                                    >حصة المريض: </span
+                                >{{
+                                    fmt(booking.insurance_claim.patient_share)
+                                }}
+                                ج
+                            </div>
+                            <div>
+                                <span class="text-hospital-text-3"
+                                    >المحصّل: </span
+                                >{{ fmt(booking.insurance_claim.paid_amount) }}
+                                ج
+                            </div>
+                        </div>
+                        <div v-if="booking.insurance_claim.claim_reference">
+                            <span class="text-hospital-text-3"
+                                >مرجع المطالبة: </span
+                            >{{ booking.insurance_claim.claim_reference }}
+                        </div>
+                    </div>
+
+                    <!-- Clinic Sheet -->
+                    <div
+                        v-if="booking.clinic_sheet"
+                        class="space-y-1 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm"
+                    >
+                        <p class="font-medium text-hospital-primary">
+                            ورقة الكشف الطبي
+                        </p>
+                        <div v-if="booking.clinic_sheet.chief_complaint">
+                            <span class="text-hospital-text-3">الشكوى: </span
+                            >{{ booking.clinic_sheet.chief_complaint }}
+                        </div>
+                        <div
+                            v-if="
+                                booking.clinic_sheet.visual_acuity_od ||
+                                booking.clinic_sheet.visual_acuity_os
+                            "
+                        >
+                            <span class="text-hospital-text-3"
+                                >حدة الإبصار:
+                            </span>
+                            OD
+                            {{ booking.clinic_sheet.visual_acuity_od ?? '—' }} /
+                            OS
+                            {{ booking.clinic_sheet.visual_acuity_os ?? '—' }}
+                        </div>
+                        <div v-if="booking.clinic_sheet.diagnosis">
+                            <span class="text-hospital-text-3">التشخيص: </span
+                            >{{ booking.clinic_sheet.diagnosis }}
+                        </div>
+                        <div v-if="booking.clinic_sheet.plan">
+                            <span class="text-hospital-text-3"
+                                >خطة العلاج: </span
+                            >{{ booking.clinic_sheet.plan }}
+                        </div>
+                    </div>
+
+                    <!-- Diagnostic Results -->
                     <div
                         v-if="
-                            booking.clinic_sheet.visual_acuity_od ||
-                            booking.clinic_sheet.visual_acuity_os
+                            booking.diagnostic_results &&
+                            booking.diagnostic_results.length > 0
                         "
+                        class="space-y-1"
                     >
-                        <span class="text-hospital-text-3">حدة الإبصار: </span>
-                        OD {{ booking.clinic_sheet.visual_acuity_od ?? '—' }} /
-                        OS {{ booking.clinic_sheet.visual_acuity_os ?? '—' }}
-                    </div>
-                    <div v-if="booking.clinic_sheet.diagnosis">
-                        <span class="text-hospital-text-3">التشخيص: </span
-                        >{{ booking.clinic_sheet.diagnosis }}
-                    </div>
-                    <div v-if="booking.clinic_sheet.plan">
-                        <span class="text-hospital-text-3">خطة العلاج: </span
-                        >{{ booking.clinic_sheet.plan }}
-                    </div>
-                </div>
-
-                <!-- Diagnostic Results -->
-                <div
-                    v-if="
-                        booking.diagnostic_results &&
-                        booking.diagnostic_results.length > 0
-                    "
-                    class="space-y-1"
-                >
-                    <p class="text-sm font-medium text-hospital-primary">
-                        نتائج الفحوصات
-                    </p>
-                    <div
-                        v-for="result in booking.diagnostic_results"
-                        :key="result.id"
-                        class="rounded-lg border border-hospital-border bg-hospital-bg/50 p-2.5 text-sm"
-                    >
-                        <div class="flex items-center justify-between">
-                            <span class="font-medium">{{
-                                result.test_name
-                            }}</span>
-                            <span class="text-xs text-hospital-text-3">{{
-                                result.eye ?? ''
-                            }}</span>
-                        </div>
-                        <p
-                            v-if="result.result_text"
-                            class="mt-1 text-hospital-text"
-                        >
-                            {{ result.result_text }}
+                        <p class="text-sm font-medium text-hospital-primary">
+                            نتائج الفحوصات
                         </p>
-                    </div>
-                </div>
-
-                <!-- Surgery -->
-                <div
-                    v-if="booking.surgery"
-                    class="space-y-1 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm"
-                >
-                    <p class="font-medium text-hospital-primary">
-                        العملية الجراحية
-                    </p>
-                    <div>
-                        <span class="text-hospital-text-3">الإجراء: </span
-                        >{{ booking.surgery.procedure }}
-                        <span
-                            v-if="booking.surgery.eye"
-                            class="text-hospital-text-3"
-                        >
-                            ({{ booking.surgery.eye }})</span
-                        >
-                    </div>
-                    <div v-if="booking.surgery.op_report">
-                        <span class="text-hospital-text-3">تقرير العملية: </span
-                        >{{ booking.surgery.op_report }}
-                    </div>
-                </div>
-
-                <!-- Archived Files -->
-                <div v-if="booking.media_files.length > 0" class="space-y-1.5">
-                    <p
-                        class="flex items-center gap-1.5 text-sm font-medium text-hospital-primary"
-                    >
-                        <Paperclip class="h-3.5 w-3.5" />
-                        الملفات المرفقة ({{ booking.media_files.length }})
-                    </p>
-                    <div
-                        class="divide-y divide-hospital-border rounded-lg border border-hospital-border"
-                    >
                         <div
-                            v-for="file in booking.media_files"
-                            :key="file.id"
-                            class="flex items-center gap-3 px-3 py-2"
+                            v-for="result in booking.diagnostic_results"
+                            :key="result.id"
+                            class="rounded-lg border border-hospital-border bg-hospital-bg/50 p-2.5 text-sm"
+                        >
+                            <div class="flex items-center justify-between">
+                                <span class="font-medium">{{
+                                    result.test_name
+                                }}</span>
+                                <span class="text-xs text-hospital-text-3">{{
+                                    result.eye ?? ''
+                                }}</span>
+                            </div>
+                            <p
+                                v-if="result.result_text"
+                                class="mt-1 text-hospital-text"
+                            >
+                                {{ result.result_text }}
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Surgery -->
+                    <div
+                        v-if="booking.surgery"
+                        class="space-y-1 rounded-lg border border-hospital-border bg-hospital-bg/50 p-3 text-sm"
+                    >
+                        <p class="font-medium text-hospital-primary">
+                            العملية الجراحية
+                        </p>
+                        <div>
+                            <span class="text-hospital-text-3">الإجراء: </span
+                            >{{ booking.surgery.procedure }}
+                            <span
+                                v-if="booking.surgery.eye"
+                                class="text-hospital-text-3"
+                            >
+                                ({{ booking.surgery.eye }})</span
+                            >
+                        </div>
+                        <div v-if="booking.surgery.op_report">
+                            <span class="text-hospital-text-3"
+                                >تقرير العملية: </span
+                            >{{ booking.surgery.op_report }}
+                        </div>
+                    </div>
+
+                    <!-- Archived Files -->
+                    <div
+                        v-if="booking.media_files.length > 0"
+                        class="space-y-1.5"
+                    >
+                        <p
+                            class="flex items-center gap-1.5 text-sm font-medium text-hospital-primary"
+                        >
+                            <Paperclip class="h-3.5 w-3.5" />
+                            الملفات المرفقة ({{ booking.media_files.length }})
+                        </p>
+                        <div
+                            class="divide-y divide-hospital-border rounded-lg border border-hospital-border"
                         >
                             <div
-                                class="h-10 w-10 shrink-0 overflow-hidden rounded"
+                                v-for="file in booking.media_files"
+                                :key="file.id"
+                                class="flex items-center gap-3 px-3 py-2"
                             >
-                                <img
-                                    v-if="isImage(file.mime)"
-                                    :src="file.url"
-                                    :alt="file.name"
-                                    class="h-full w-full object-cover"
-                                />
                                 <div
-                                    v-else
-                                    class="flex h-full w-full items-center justify-center bg-hospital-bg"
+                                    class="h-10 w-10 shrink-0 overflow-hidden rounded"
                                 >
-                                    <FileText
-                                        class="h-5 w-5 text-hospital-text-3"
+                                    <img
+                                        v-if="isImage(file.mime)"
+                                        :src="file.url"
+                                        :alt="file.name"
+                                        class="h-full w-full object-cover"
                                     />
+                                    <div
+                                        v-else
+                                        class="flex h-full w-full items-center justify-center bg-hospital-bg"
+                                    >
+                                        <FileText
+                                            class="h-5 w-5 text-hospital-text-3"
+                                        />
+                                    </div>
                                 </div>
-                            </div>
-                            <div class="min-w-0 flex-1">
-                                <a
-                                    :href="file.url"
-                                    target="_blank"
-                                    class="block truncate text-sm font-medium text-hospital-primary hover:underline"
-                                >
-                                    {{ file.name }}
-                                </a>
-                                <p class="text-xs text-hospital-text-3">
-                                    {{ file.size }}
-                                </p>
+                                <div class="min-w-0 flex-1">
+                                    <a
+                                        :href="file.url"
+                                        target="_blank"
+                                        class="block truncate text-sm font-medium text-hospital-primary hover:underline"
+                                    >
+                                        {{ file.name }}
+                                    </a>
+                                    <p class="text-xs text-hospital-text-3">
+                                        {{ file.size }}
+                                    </p>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
         </div>
-    </div>
+    </template>
+
+    <MedicalRecordTab
+        v-if="activeTab === 'medical_record' && props.medical_record"
+        :data="props.medical_record"
+    />
 
     <!-- Transfer to Operation Modal -->
     <Modal v-model="showTransferModal" title="تحويل إلى عملية" size="md">

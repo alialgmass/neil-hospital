@@ -27,6 +27,7 @@ use Modules\Booking\Services\CallCenterService;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Booking\States\CompletedState;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
+use Modules\MedicalRecord\Services\MedicalRecordDashboardService;
 use Modules\Surgery\Services\SurgeryService;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
@@ -222,6 +223,7 @@ class BookingController extends Controller
                 'kinship_degree_label' => $patient->kinship_degree?->label(),
             ] : null,
             'bookings' => $bookings,
+            'medical_record' => fn () => app(MedicalRecordDashboardService::class)->forBookings($bookings, request()->user()),
         ]);
     }
 }
