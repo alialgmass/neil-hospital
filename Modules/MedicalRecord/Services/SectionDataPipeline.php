@@ -8,6 +8,7 @@ use Modules\MedicalRecord\Models\FormInstance;
 use Modules\Surgery\Actions\RecordSurgeryReportAction;
 use Modules\Surgery\Models\Surgery;
 use Modules\Surgery\Repositories\Contracts\SurgeryRepositoryInterface;
+use Modules\Surgery\States\InProgressState;
 
 /**
  * What happens to section data between validation and storage:
@@ -142,13 +143,14 @@ class SectionDataPipeline
     /**
      * The first operative report goes through the Surgery module's own action
      * (status, end time, OR bed release stay in one place). Later corrections
-     * only update the report columns and never move the recorded end time.
+     * only update the report columns and never move the recorded end time; a
+     * surgery that is not in progress is never completed from here.
      *
      * @param  array<string, mixed>  $values
      */
     private function updateSurgery(Surgery $surgery, array $values): void
     {
-        if (array_key_exists('op_report', $values) && blank($surgery->op_report) && $surgery->ended_at === null) {
+        if (array_key_exists('op_report', $values) && blank($surgery->op_report) && $surgery->status instanceof InProgressState) {
             $this->recordSurgeryReport->execute($surgery->id, [
                 'op_report' => $values['op_report'],
                 'complications' => $values['complications'] ?? $surgery->complications,

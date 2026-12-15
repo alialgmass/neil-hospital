@@ -11,6 +11,7 @@ use Modules\MedicalRecord\Catalog\FormDefinition;
 use Modules\MedicalRecord\Catalog\SectionDefinition;
 use Modules\MedicalRecord\Enums\EpisodeStatus;
 use Modules\MedicalRecord\Enums\FormInstanceStatus;
+use Modules\MedicalRecord\Enums\FormKind;
 use Modules\MedicalRecord\Enums\MedicalResponsibility;
 use Modules\MedicalRecord\Models\Episode;
 use Modules\MedicalRecord\Models\FormInstance;
@@ -78,7 +79,7 @@ class MedicalRecordDashboardService
             ];
         })->values();
 
-        $fillable = $forms->where('kind', 'form');
+        $fillable = $forms->where('kind', FormKind::Form->value);
 
         $missing = collect(FormCatalog::all())
             ->flatMap(fn (FormDefinition $form) => $this->unsignedSections($form, ($instancesByCode[$form->code] ?? collect())))

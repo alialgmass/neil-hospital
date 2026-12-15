@@ -155,4 +155,20 @@ class SurgeryIntegrationTest extends TestCase
         $this->assertSame('متابعة ضغط العين بعد 6 ساعات', $this->surgery->fresh()->post_op_notes);
         $this->assertArrayNotHasKey('special_remarks', FormSection::sole()->data);
     }
+
+    public function test_a_report_on_a_surgery_not_in_progress_never_completes_it(): void
+    {
+        $this->surgery->update(['status' => 'scheduled']);
+        $instanceId = $this->startForm($this->episode, 'NIC-MR-FM-18', $this->surgeon);
+
+        $this->actingAs($this->surgeon)->post("/medical-record/forms/{$instanceId}/sections/report/sign", [
+            'data' => ['operation_category' => 'elective', 'pre_op_diagnosis' => 'x', 'op_report' => 'r', 'has_complications' => 'no', 'post_op_diagnosis' => 'y', 'has_implant' => 'no'],
+            'idempotency_key' => 'r4',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $surgery = $this->surgery->fresh();
+        $this->assertSame('r', $surgery->op_report);
+        $this->assertSame('scheduled', (string) $surgery->status);
+        $this->assertNull($surgery->ended_at);
+    }
 }

@@ -72,8 +72,10 @@ class SignSectionAction
                 throw ValidationException::withMessages(['section' => 'هذا القسم موقّع بالفعل. استخدم «تصحيح» لتعديله مع ذكر السبب.']);
             }
 
-            return $section->signatures()->latest('signed_at')->firstOrFail();
+            return $section->signatures()->where('action', SignatureAction::Sign)->oldest('signed_at')->firstOrFail();
         }
+
+        $this->guardSingleParty($instance, $definition, $user);
 
         $now = now();
         $schedule = $this->workflow->schedule($instance->episode, $definition);
@@ -115,6 +117,27 @@ class SignSectionAction
         );
 
         return $signature;
+    }
+
+    /**
+     * On a shared form each party signs for itself: one person may not sign
+     * sections that belong to different responsibilities (e.g. both the
+     * handing-over and the receiving nurse, or surgeon and anesthesia parts).
+     */
+    private function guardSingleParty(FormInstance $instance, SectionDefinition $definition, User $user): void
+    {
+        $responsibility = $this->responsibilities->signingResponsibility($user, $definition)?->value;
+
+        $conflict = Signature::query()
+            ->whereIn('section_id', $instance->sections()->select('id'))
+            ->where('user_id', $user->id)
+            ->where('action', SignatureAction::Sign)
+            ->where('responsibility', '!=', $responsibility)
+            ->exists();
+
+        if ($conflict) {
+            throw ValidationException::withMessages(['section' => 'وقّعت جزءاً آخر من هذا النموذج بصفة مختلفة؛ يجب أن يوقّع كل طرف بنفسه.']);
+        }
     }
 
     /** A form is completed only when every required section is signed — never by elapsed time. */

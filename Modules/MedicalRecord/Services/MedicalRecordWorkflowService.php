@@ -5,6 +5,7 @@ namespace Modules\MedicalRecord\Services;
 use Carbon\CarbonImmutable;
 use Modules\MedicalRecord\Catalog\FormCatalog;
 use Modules\MedicalRecord\Catalog\SectionDefinition;
+use Modules\MedicalRecord\Enums\FormInstanceStatus;
 use Modules\MedicalRecord\Enums\SectionStatus;
 use Modules\MedicalRecord\Models\Episode;
 use Modules\MedicalRecord\Models\FormSection;
@@ -84,7 +85,7 @@ class MedicalRecordWorkflowService
             ->where('section_key', $section->key)
             ->where('status', '!=', SectionStatus::Draft)
             ->whereNotNull('workflow_timestamp')
-            ->whereHas('formInstance', fn ($q) => $q->where('episode_id', $episode->id)->where('form_code', $form->code)->where('status', '!=', 'cancelled'))
+            ->whereHas('formInstance', fn ($q) => $q->where('episode_id', $episode->id)->where('form_code', $form->code)->where('status', '!=', FormInstanceStatus::Cancelled))
             ->min('workflow_timestamp');
 
         return $value ? CarbonImmutable::parse($value) : null;

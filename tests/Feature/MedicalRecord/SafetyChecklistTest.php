@@ -95,4 +95,12 @@ class SafetyChecklistTest extends TestCase
 
         $this->assertSame('completed', FormInstance::find($this->instanceId)->status->value);
     }
+
+    public function test_one_person_cannot_sign_for_two_parties_of_the_same_form(): void
+    {
+        $admin = $this->userWithRole('admin');
+
+        $this->sign('sign_in_ward', $admin)->assertRedirect()->assertSessionHasNoErrors();
+        $this->sign('sign_in_or', $admin)->assertSessionHasErrors('section');
+    }
 }
