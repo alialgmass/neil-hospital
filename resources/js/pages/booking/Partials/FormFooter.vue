@@ -12,8 +12,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-    <!-- Sticky so save/cancel stay visible while the modal body scrolls; offsets cancel Modal's body padding. -->
-    <div class="sticky -bottom-5 z-10 -mx-6 -mb-5 mt-4 flex items-center justify-between border-t border-hospital-border bg-hospital-surface px-6 py-3 shadow-[0_-8px_16px_-12px_rgba(7,46,99,0.25)]">
+    <div class="mt-2 flex items-center justify-between border-t border-hospital-border pt-4">
         <div class="flex items-center gap-2">
             <div class="h-2 w-2 rounded-full bg-hospital-success" />
             <span class="text-xs text-hospital-text-3">
