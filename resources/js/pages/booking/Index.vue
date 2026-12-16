@@ -517,7 +517,7 @@ const isDeleteModalOpen = computed({
 
     <!-- Stats row -->
     <div
-        class="stats-row mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
+        class="stats-row mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
     >
         <StatCard
             v-for="stat in statCards"
@@ -525,13 +525,7 @@ const isDeleteModalOpen = computed({
             :label="stat.label"
             :value="stat.value"
             :color="stat.color"
-        >
-            <template #icon>
-                <div class="opacity-20">
-                    <component :is="stat.icon" class="h-4 w-4" />
-                </div>
-            </template>
-        </StatCard>
+        />
     </div>
 
     <!-- Dept Tabs (Standardized to the reference HTML tabs look) -->

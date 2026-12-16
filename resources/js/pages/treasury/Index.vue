@@ -3,6 +3,7 @@ import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDownCircle,
     ArrowUpCircle,
+    CalendarClock,
     Edit3,
     FileText,
     PlusCircle,
@@ -13,6 +14,7 @@ import {
 import { computed, ref } from 'vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
@@ -261,77 +263,34 @@ function printPage() {
 
     <!-- Stats Row -->
     <div class="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <div
-            class="flex items-center gap-3 rounded-xl border border-green-100 bg-green-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-green-600 text-white"
-            >
-                <Wallet class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-green-600">
-                    رصيد الخزنة الحالي
-                </p>
-                <p class="text-lg font-bold text-green-700">
-                    {{ balance.balance.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-green-500">جنيه</p>
-            </div>
-        </div>
-        <div
-            class="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white"
-            >
-                <ArrowDownCircle class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-blue-600">
-                    إجمالي الإيرادات
-                </p>
-                <p class="text-lg font-bold text-blue-700">
-                    {{ balance.total_in.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-blue-500">جنيه</p>
-            </div>
-        </div>
-        <div
-            class="flex items-center gap-3 rounded-xl border border-red-100 bg-red-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-500 text-white"
-            >
-                <ArrowUpCircle class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-red-600">إجمالي المصروفات</p>
-                <p class="text-lg font-bold text-red-700">
-                    {{ balance.total_out.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-red-500">جنيه</p>
-            </div>
-        </div>
-        <div
-            class="flex items-center gap-3 rounded-xl border border-orange-100 bg-orange-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-orange-500 text-white"
-            >
-                <span class="text-xs font-bold">اليوم</span>
-            </div>
-            <div>
-                <p class="text-xs font-medium text-orange-600">صافي اليوم</p>
-                <p
-                    class="text-lg font-bold"
-                    :class="todayNet >= 0 ? 'text-orange-700' : 'text-red-700'"
-                >
-                    {{ todayNet.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-orange-500">جنيه</p>
-            </div>
-        </div>
+        <StatCard
+            label="رصيد الخزنة الحالي"
+            :value="balance.balance.toLocaleString('en-US')"
+            unit="ج.م"
+            color="success"
+            :icon="Wallet"
+        />
+        <StatCard
+            label="إجمالي الإيرادات"
+            :value="balance.total_in.toLocaleString('en-US')"
+            unit="ج.م"
+            color="primary"
+            :icon="ArrowDownCircle"
+        />
+        <StatCard
+            label="إجمالي المصروفات"
+            :value="balance.total_out.toLocaleString('en-US')"
+            unit="ج.م"
+            color="danger"
+            :icon="ArrowUpCircle"
+        />
+        <StatCard
+            label="صافي اليوم"
+            :value="todayNet.toLocaleString('en-US')"
+            unit="ج.م"
+            :color="todayNet >= 0 ? 'warning' : 'danger'"
+            :icon="CalendarClock"
+        />
     </div>
 
     <!-- Filters + Actions -->

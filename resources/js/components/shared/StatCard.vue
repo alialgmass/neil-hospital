@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Component } from 'vue';
+
 interface Props {
     label: string;
     value: string | number;
@@ -7,57 +9,61 @@ interface Props {
     changePositive?: boolean;
     /** Color accent: primary | accent | success | warning | danger */
     color?: 'primary' | 'accent' | 'success' | 'warning' | 'danger';
-    icon?: unknown;
+    /** Icon component shown in the tinted square (the #icon slot also works). */
+    icon?: Component;
+    /** Small unit after the value, e.g. «ج.م». */
+    unit?: string;
 }
 
 withDefaults(defineProps<Props>(), {
     change: '',
     changePositive: true,
     color: 'primary',
+    icon: undefined,
+    unit: '',
 });
 
-const colorMap: Record<string, { bar: string; icon: string; bg: string }> = {
-    primary: { bar: 'bg-hospital-primary', icon: 'text-hospital-primary', bg: 'bg-hospital-primary-pale' },
-    accent:  { bar: 'bg-hospital-accent',  icon: 'text-hospital-accent',  bg: 'bg-hospital-accent-pale' },
-    success: { bar: 'bg-hospital-success', icon: 'text-hospital-success', bg: 'bg-hospital-success-pale' },
-    warning: { bar: 'bg-hospital-warning', icon: 'text-hospital-warning', bg: 'bg-hospital-warning-pale' },
-    danger:  { bar: 'bg-hospital-danger',  icon: 'text-hospital-danger',  bg: 'bg-hospital-danger-pale' },
+/** One KPI card style for the whole system: white card, tinted icon square, large value. */
+const colorMap: Record<string, string> = {
+    primary: 'bg-hospital-primary-pale text-hospital-primary',
+    accent: 'bg-hospital-accent-pale text-hospital-accent',
+    success: 'bg-hospital-success-pale text-hospital-success',
+    warning: 'bg-hospital-warning-pale text-hospital-warning',
+    danger: 'bg-hospital-danger-pale text-hospital-danger',
 };
 </script>
 
 <template>
-    <div class="stat relative overflow-hidden rounded-[var(--rl)] border border-hospital-border bg-hospital-surface p-[14px] [box-shadow:var(--sh)]">
-        <!-- Color Indicator Bar (Right side in RTL) -->
-        <div 
+    <div
+        class="stat flex items-center gap-3 rounded-[var(--rl)] border border-hospital-border bg-hospital-surface p-4 [box-shadow:var(--sh)]"
+    >
+        <div
+            v-if="icon || $slots.icon"
             :class="[
-                'absolute top-0 right-0 h-full w-[4px]',
-                colorMap[color].bar
-            ]" 
-        />
+                'flex h-11 w-11 shrink-0 items-center justify-center rounded-xl [&_svg]:h-5 [&_svg]:w-5',
+                colorMap[color],
+            ]"
+        >
+            <slot name="icon">
+                <component :is="icon" />
+            </slot>
+        </div>
 
-        <div class="flex flex-col">
-            <!-- Label -->
-            <p class="stat-lbl mb-[5px] text-[10px] font-bold text-hospital-text-3">
+        <div class="min-w-0 flex-1">
+            <p class="stat-lbl truncate text-xs font-semibold text-hospital-text-3">
                 {{ label }}
             </p>
-
-            <!-- Value & Icon Row -->
-            <div class="flex items-end justify-between">
-                <div class="stat-val font-sans text-[24px] font-bold leading-none text-hospital-text">
+            <p class="mt-1 flex items-baseline gap-1 leading-none">
+                <span class="stat-val font-sans text-[22px] font-bold text-hospital-text tabular-nums">
                     {{ value }}
-                </div>
-                
-                <div v-if="$slots.icon" class="text-hospital-primary opacity-20">
-                    <slot name="icon" />
-                </div>
-            </div>
-
-            <!-- Change Indicator -->
+                </span>
+                <span v-if="unit" class="text-xs font-medium text-hospital-text-3">{{ unit }}</span>
+            </p>
             <p
                 v-if="change"
                 :class="[
-                    'stat-ch mt-1 text-[10px]',
-                    changePositive ? 'text-hospital-success' : 'text-hospital-danger'
+                    'stat-ch mt-1 text-[11px]',
+                    changePositive ? 'text-hospital-success' : 'text-hospital-danger',
                 ]"
             >
                 {{ change }}
