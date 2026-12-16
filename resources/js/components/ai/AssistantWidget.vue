@@ -963,7 +963,7 @@ onMounted(() => {
 <style scoped>
 .assistant-root {
     position: fixed;
-    inset-inline-start: 24px;
+    inset-inline-end: 24px;
     bottom: 24px;
     z-index: 60;
     font-family: inherit;

@@ -3,9 +3,11 @@
 namespace Modules\Accounting\Models;
 
 use App\Models\User;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Enums\TreasuryType;
 use Modules\Booking\Models\Booking;
 
@@ -26,6 +28,19 @@ class TreasuryEntry extends Model
         'type' => TreasuryType::class,
         'reversed_at' => 'datetime',
     ];
+
+    /** @var list<string> */
+    protected $appends = ['source_label'];
+
+    /**
+     * Arabic label for the row's source, so screens never show raw values such as "auto_booking".
+     *
+     * @return Attribute<string, never>
+     */
+    protected function sourceLabel(): Attribute
+    {
+        return Attribute::get(fn (): string => JournalSource::tryFrom((string) $this->source)?->label() ?? (string) $this->source);
+    }
 
     public function account(): BelongsTo
     {

@@ -17,6 +17,7 @@ import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
+import { toInputDate } from '@/lib/date';
 
 interface TreasuryEntry {
     id: string;
@@ -27,6 +28,7 @@ interface TreasuryEntry {
     reference_no?: string;
     beneficiary?: string;
     source: string;
+    source_label?: string;
     reversed_at?: string | null;
     reversal_of_id?: string | null;
     account?: { code: string; name: string };
@@ -238,13 +240,6 @@ const accountLabel = computed(() =>
         : 'الحساب المُرحَّل إليه المبلغ المصروف *',
 );
 
-const sourceLabels: Record<string, string> = {
-    manual: 'يدوي',
-    booking: 'حجز',
-    payment: 'دفعة',
-    purchase: 'مشتريات',
-};
-
 const totalIn = computed(() =>
     props.entries.data
         .filter((e) => e.type === 'in')
@@ -451,6 +446,11 @@ function printPage() {
             class="[&>div]:rounded-none [&>div]:border-none [&>div]:shadow-none"
             @page="goToPage"
         >
+            <template #cell-date="{ value }">
+                <span class="whitespace-nowrap font-mono text-xs">{{
+                    toInputDate(value as string)
+                }}</span>
+            </template>
             <template #cell-type="{ value }">
                 <span
                     :class="
@@ -474,7 +474,7 @@ function printPage() {
                 </span>
             </template>
             <template #cell-source="{ value, row }">
-                {{ sourceLabels[value as string] ?? value }}
+                {{ (row as TreasuryEntry).source_label ?? value }}
                 <span
                     v-if="(row as TreasuryEntry).reversed_at"
                     class="ms-1 rounded-full bg-hospital-bg px-1.5 py-0.5 text-[10px] font-bold text-hospital-text-3"

@@ -7,7 +7,7 @@
  *   - Scrollable main content area
  */
 import { usePage } from '@inertiajs/vue3';
-import { computed, onMounted, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import AssistantWidget from '@/components/ai/AssistantWidget.vue';
 import HospitalSidebar from '@/components/layout/Sidebar.vue';
@@ -68,6 +68,13 @@ const hospitalLogoUrl = computed(() => {
     return typeof val === 'string' ? val : null;
 });
 
+/** True once the configured logo fails to load, so the built-in mark is shown instead of a broken image. */
+const logoFailed = ref(false);
+
+watch(hospitalLogoUrl, () => {
+    logoFailed.value = false;
+});
+
 function showFlash(flash: PageProps['flash']) {
     if (flash.success) {
         toast.success(flash.success);
@@ -113,10 +120,11 @@ watch(() => page.props.flash, showFlash, { deep: true });
                     class="logo-icon flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[9px] bg-hospital-accent"
                 >
                     <img
-                        v-if="hospitalLogoUrl"
+                        v-if="hospitalLogoUrl && !logoFailed"
                         :src="hospitalLogoUrl"
                         alt=""
                         class="h-full w-full object-cover"
+                        @error="logoFailed = true"
                     />
                     <svg
                         v-else
