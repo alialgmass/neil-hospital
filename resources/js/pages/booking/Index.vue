@@ -23,7 +23,7 @@ import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
-import { formatDate } from '@/lib/date';
+import { formatShortDate } from '@/lib/date';
 import BookingForm from './Partials/BookingForm.vue';
 
 interface Booking {
@@ -718,13 +718,9 @@ const isDeleteModalOpen = computed({
             @page="goToPage"
         >
             <template #cell-visit_date="{ value }">
-                {{
-                    formatDate(value as string, {
-                        month: '2-digit',
-                        day: '2-digit',
-                        year: 'numeric',
-                    })
-                }}
+                <span class="whitespace-nowrap font-mono text-xs">{{
+                    formatShortDate(value as string)
+                }}</span>
             </template>
             <template #cell-dept="{ value }">
                 {{ deptLabels[value as string] ?? value }}
@@ -743,7 +739,7 @@ const isDeleteModalOpen = computed({
                 {{ (row as Booking).doctor?.name ?? '—' }}
             </template>
             <template #cell-price="{ value }">
-                {{ Number(value).toLocaleString('en-US') }} ج.م
+                <span class="whitespace-nowrap">{{ Number(value).toLocaleString('en-US') }} ج.م</span>
             </template>
             <template #cell-insurance="{ row }">
                 <span
