@@ -18,12 +18,11 @@ import DataTable from '@/components/shared/DataTable.vue';
 import DateFilter from '@/components/shared/DateFilter.vue';
 import ExportBar from '@/components/shared/ExportBar.vue';
 import Modal from '@/components/shared/Modal.vue';
-import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
-import { formatDate } from '@/lib/date';
+import { formatShortDate } from '@/lib/date';
 import BookingForm from './Partials/BookingForm.vue';
 
 interface Booking {
@@ -296,43 +295,13 @@ const columns = computed(() =>
     ),
 );
 
-const allStatCards = [
-    {
-        key: 'clinic',
-        label: 'العيادة',
-        color: 'primary' as const,
-    },
-    {
-        key: 'labs',
-        label: 'الفحوصات',
-        color: 'accent' as const,
-    },
-    {
-        key: 'surgery',
-        label: 'العمليات',
-        color: 'warning' as const,
-    },
-    {
-        key: 'lasik',
-        label: 'الليزك',
-        color: 'success' as const,
-    },
-    {
-        key: 'laser',
-        label: 'الليزر',
-        color: 'danger' as const,
-    },
-    {
-        key: 'pentacam',
-        label: 'البنتكام',
-        color: 'accent' as const,
-    },
-];
+/** Today's booking count per department, shown as a badge on its tab. */
+function todayCount(dept: string): number {
+    return props.todayStats[dept] ?? 0;
+}
 
-const statCards = computed(() =>
-    allStatCards
-        .filter((stat) => moduleStatus.value[stat.key] !== false)
-        .map((stat) => ({ ...stat, value: props.todayStats[stat.key] ?? 0 })),
+const todayTotal = computed(() =>
+    Object.keys(visibleDeptLabels.value).reduce((sum, dept) => sum + todayCount(dept), 0),
 );
 
 const currentDeptLabel = computed(() =>
@@ -515,25 +484,6 @@ const isDeleteModalOpen = computed({
 <template>
     <Head title="الحجوزات" />
 
-    <!-- Stats row -->
-    <div
-        class="stats-row mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
-    >
-        <StatCard
-            v-for="stat in statCards"
-            :key="stat.label"
-            :label="stat.label"
-            :value="stat.value"
-            :color="stat.color"
-        >
-            <template #icon>
-                <div class="opacity-20">
-                    <component :is="stat.icon" class="h-4 w-4" />
-                </div>
-            </template>
-        </StatCard>
-    </div>
-
     <!-- Dept Tabs (Standardized to the reference HTML tabs look) -->
     <div class="tabs mb-4 flex gap-1 border-b-[2px] border-hospital-border">
         <button
@@ -549,6 +499,12 @@ const isDeleteModalOpen = computed({
             "
         >
             كل الحجوزات
+            <span
+                v-if="todayTotal > 0"
+                class="ms-1.5 rounded-full bg-hospital-primary-pale px-1.5 py-0.5 text-[10px] font-bold text-hospital-primary"
+                title="حجوزات اليوم"
+                >{{ todayTotal }}</span
+            >
         </button>
         <button
             v-for="(label, key) in visibleDeptLabels"
@@ -565,6 +521,12 @@ const isDeleteModalOpen = computed({
             "
         >
             {{ label }}
+            <span
+                v-if="todayCount(key) > 0"
+                class="ms-1.5 rounded-full bg-hospital-primary-pale px-1.5 py-0.5 text-[10px] font-bold text-hospital-primary"
+                title="حجوزات اليوم"
+                >{{ todayCount(key) }}</span
+            >
         </button>
     </div>
 
@@ -724,13 +686,9 @@ const isDeleteModalOpen = computed({
             @page="goToPage"
         >
             <template #cell-visit_date="{ value }">
-                {{
-                    formatDate(value as string, {
-                        month: '2-digit',
-                        day: '2-digit',
-                        year: 'numeric',
-                    })
-                }}
+                <span class="whitespace-nowrap font-mono text-xs">{{
+                    formatShortDate(value as string)
+                }}</span>
             </template>
             <template #cell-dept="{ value }">
                 {{ deptLabels[value as string] ?? value }}
@@ -749,7 +707,7 @@ const isDeleteModalOpen = computed({
                 {{ (row as Booking).doctor?.name ?? '—' }}
             </template>
             <template #cell-price="{ value }">
-                {{ Number(value).toLocaleString('en-US') }} ج.م
+                <span class="whitespace-nowrap">{{ Number(value).toLocaleString('en-US') }} ج.م</span>
             </template>
             <template #cell-insurance="{ row }">
                 <span
