@@ -17,7 +17,7 @@ import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
-import { toInputDate } from '@/lib/date';
+import { formatShortDate } from '@/lib/date';
 
 interface TreasuryEntry {
     id: string;
@@ -448,7 +448,7 @@ function printPage() {
         >
             <template #cell-date="{ value }">
                 <span class="whitespace-nowrap font-mono text-xs">{{
-                    toInputDate(value as string)
+                    formatShortDate(value as string)
                 }}</span>
             </template>
             <template #cell-type="{ value }">
@@ -466,8 +466,8 @@ function printPage() {
                 <span
                     :class="
                         (row as TreasuryEntry).type === 'in'
-                            ? 'font-mono text-hospital-success'
-                            : 'font-mono text-hospital-danger'
+                            ? 'whitespace-nowrap font-mono text-hospital-success'
+                            : 'whitespace-nowrap font-mono text-hospital-danger'
                     "
                 >
                     {{ Number(value).toLocaleString('en-US') }} ج.م
