@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link, usePage } from '@inertiajs/vue3';
 import { ChevronDown } from 'lucide-vue-next';
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { findActiveNavEntry, navGroups } from '@/components/layout/navigation';
 import type { NavGroup } from '@/components/layout/navigation';
 import { usePermissions } from '@/composables/usePermissions';
@@ -37,25 +37,6 @@ function groupHasActive(group: NavGroup): boolean {
     return group.items.some((item) => isActive(item.href));
 }
 
-/** Long menus put lower entries (e.g. accounting reports) below the fold; bring the active one into view. */
-const navRef = ref<HTMLElement | null>(null);
-
-onMounted(async () => {
-    await nextTick();
-    const nav = navRef.value;
-    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-
-    if (!nav || !active) {
-        return;
-    }
-
-    const offset = active.getBoundingClientRect().top - nav.getBoundingClientRect().top;
-
-    if (offset > nav.clientHeight - active.offsetHeight) {
-        nav.scrollTop += offset - nav.clientHeight / 2;
-    }
-});
-
 // Collapsible state — open all groups by default
 const openGroups = ref<Set<string>>(new Set(
     navGroups.map((g) => g.label)
@@ -76,7 +57,7 @@ function isOpen(label: string): boolean {
 </script>
 
 <template>
-    <nav ref="navRef" class="nav flex flex-col py-3 overflow-y-auto flex-1 select-none" dir="rtl">
+    <nav class="nav flex flex-col py-3 overflow-y-auto flex-1 select-none" dir="rtl">
         <template v-for="group in visibleGroups" :key="group.label">
             <!-- Group Header -->
             <button
@@ -101,7 +82,6 @@ function isOpen(label: string): boolean {
                     v-for="item in group.items"
                     :key="item.href"
                     :href="item.href"
-                    :aria-current="isActive(item.href) ? 'page' : undefined"
                     class="nav-item relative mx-2 mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-all duration-200"
                     :class="isActive(item.href)
                         ? 'bg-white/15 font-bold text-white shadow-sm'
