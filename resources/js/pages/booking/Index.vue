@@ -879,7 +879,7 @@ const isDeleteModalOpen = computed({
     </div>
 
     <!-- Create Modal -->
-    <Modal v-model="showCreateModal" size="xl">
+    <Modal v-model="showCreateModal" size="xl" flush>
         <template #header="{ close }">
             <div
                 class="flex items-center justify-between rounded-t-2xl px-6 py-4"
@@ -929,7 +929,7 @@ const isDeleteModalOpen = computed({
     </Modal>
 
     <!-- Edit Modal -->
-    <Modal v-model="isEditModalOpen" size="xl" @close="editBooking = null">
+    <Modal v-model="isEditModalOpen" size="xl" flush @close="editBooking = null">
         <template #header="{ close }">
             <div
                 class="flex items-center justify-between rounded-t-2xl px-6 py-4"

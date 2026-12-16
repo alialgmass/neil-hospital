@@ -439,7 +439,9 @@ function submit() {
 </script>
 
 <template>
-    <form @submit.prevent="submit">
+    <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
+        <!-- Fields scroll on their own so the footer below always stays in view. -->
+        <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div>
                 <PatientFields
@@ -635,6 +637,7 @@ function submit() {
                     />
                 </div>
             </div>
+        </div>
         </div>
 
         <FormFooter

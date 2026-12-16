@@ -7,12 +7,15 @@ interface Props {
     title?: string;
     size?: 'sm' | 'md' | 'lg' | 'xl';
     closeable?: boolean;
+    /** Body neither pads nor scrolls; the slot manages its own scroll area and footer. */
+    flush?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     title: '',
     size: 'md',
     closeable: true,
+    flush: false,
 });
 
 const emit = defineEmits<{
@@ -95,7 +98,7 @@ const sizeClasses: Record<string, string> = {
                     </slot>
 
                     <!-- Body -->
-                    <div class="flex-1 overflow-y-auto px-6 py-5">
+                    <div :class="flush ? 'flex min-h-0 flex-1 flex-col' : 'flex-1 overflow-y-auto px-6 py-5'">
                         <slot />
                     </div>
 
