@@ -656,31 +656,21 @@ function submit() {
 }
 
 .bk-title {
-    display: inline-block;
-    border-radius: 6px;
-    padding: 3px 12px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin-bottom: 14px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--color-hospital-primary-dark, #072e63);
 }
 
-.bk-title-blue {
-    background: #0a4fa6;
-}
-.bk-title-teal {
-    background: #00b5a4;
-}
-.bk-title-purple {
-    background: #7b2fa6;
-}
-.bk-title-orange {
-    background: #e07c10;
-}
-.bk-title-green {
-    background: #1a8c5b;
+.bk-title::before {
+    content: '';
+    width: 4px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--color-hospital-accent, #00b5a4);
 }
 
 .bk-grid-2 {
