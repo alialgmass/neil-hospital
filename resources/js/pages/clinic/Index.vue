@@ -72,9 +72,9 @@ function goToPage(page: number) {
     <!-- Stats Row -->
     <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard label="حجوزات العيادة اليوم" :value="totalToday" color="primary" :icon="Stethoscope" />
-        <StatCard label="مكتمل" :value="completedToday" color="success" :icon="CheckCircle" />
+        <StatCard label="مكتمل اليوم" :value="completedToday" color="success" :icon="CheckCircle" />
         <StatCard
-            label="إيراد العيادة"
+            label="إيراد العيادة اليوم"
             :value="revenueToday.toLocaleString('en-US')"
             unit="ج.م"
             color="accent"

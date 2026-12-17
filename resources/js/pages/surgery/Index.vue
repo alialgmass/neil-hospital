@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, useForm } from '@inertiajs/vue3';
-import { CalendarPlus, Check, List, Pencil, Trash2, X } from 'lucide-vue-next';
+import { Activity, CalendarClock, CalendarPlus, Check, CheckCircle, List, Package, Pencil, Trash2, X } from 'lucide-vue-next';
 import { computed, reactive, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
@@ -9,6 +9,7 @@ import DoctorDelegationPanel from '@/components/shared/DoctorDelegationPanel.vue
 import DoctorDelegationRoleFields from '@/components/shared/DoctorDelegationRoleFields.vue';
 import Modal from '@/components/shared/Modal.vue';
 import SearchableSelect from '@/components/shared/SearchableSelect.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
@@ -925,26 +926,11 @@ if (props.prefill) {
     </div>
 
     <!-- ── Stats strip ── -->
-    <div class="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="stat-card border-r-[#27AE60]">
-            <p class="stat-lbl">مجدولة</p>
-            <p class="stat-val">{{ scheduledCount }}</p>
-        </div>
-        <div class="stat-card border-r-[#E74C3C]">
-            <p class="stat-lbl">جارية / تحضير</p>
-            <p class="stat-val">{{ inProgressCount }}</p>
-        </div>
-        <div class="stat-card border-r-[#1A8C5B]">
-            <p class="stat-lbl">مكتملة اليوم</p>
-            <p class="stat-val">{{ completedCount }}</p>
-        </div>
-        <div class="stat-card border-r-hospital-accent">
-            <p class="stat-lbl">تكلفة المستلزمات</p>
-            <p class="stat-val text-sm">
-                {{ supplyTotal.toLocaleString('en-US') }}
-                <span class="text-xs text-hospital-text-2">ج</span>
-            </p>
-        </div>
+    <div class="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="مجدولة" :value="scheduledCount" color="primary" :icon="CalendarClock" />
+        <StatCard label="جارية / تحضير" :value="inProgressCount" color="warning" :icon="Activity" />
+        <StatCard label="مكتملة اليوم" :value="completedCount" color="success" :icon="CheckCircle" />
+        <StatCard label="تكلفة المستلزمات" :value="supplyTotal.toLocaleString('en-US')" unit="ج.م" color="accent" :icon="Package" />
     </div>
 
     <!-- ── GRID VIEW (3 cols — matches HTML design) ── -->

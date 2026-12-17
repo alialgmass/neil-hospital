@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Head, router, useForm } from '@inertiajs/vue3';
-import { CalendarPlus, ClipboardList } from 'lucide-vue-next';
+import { CalendarPlus, CheckCircle, ClipboardList, Sparkles, TrendingUp } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
 
 interface Surgery {
@@ -85,12 +86,6 @@ const totalToday = computed(() => props.surgeries.total);
 const completedToday = computed(
     () => props.surgeries.data.filter((s) => s.status === 'completed').length,
 );
-const completedPct = computed(() =>
-    totalToday.value
-        ? Math.round((completedToday.value / totalToday.value) * 100)
-        : 0,
-);
-
 const eyeLabel: Record<string, string> = {
     OD: 'عين يمنى',
     OS: 'عين يسرى',
@@ -176,22 +171,10 @@ const laserProcedures = [
     <Head title="قسم الليزر" />
 
     <!-- ── Stats row ── -->
-    <div class="mb-4 grid grid-cols-3 gap-3">
-        <div class="stat-card border-r-[#1A8C5B]">
-            <p class="stat-lbl">جلسات الليزر اليوم</p>
-            <p class="stat-val">{{ totalToday }}</p>
-            <p class="stat-sub">اليوم</p>
-        </div>
-        <div class="stat-card border-r-hospital-accent">
-            <p class="stat-lbl">مكتمل</p>
-            <p class="stat-val">{{ completedToday }}</p>
-            <p class="stat-sub">{{ completedPct }}%</p>
-        </div>
-        <div class="stat-card border-r-[#E07C10]">
-            <p class="stat-lbl">إيراد الليزر (ج)</p>
-            <p class="stat-val">—</p>
-            <p class="stat-sub">اليوم</p>
-        </div>
+    <div class="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="جلسات الليزر اليوم" :value="totalToday" color="primary" :icon="Sparkles" />
+        <StatCard label="مكتمل اليوم" :value="completedToday" color="success" :icon="CheckCircle" />
+        <StatCard label="إيراد الليزر اليوم" value="—" unit="ج.م" color="accent" :icon="TrendingUp" />
     </div>
 
     <!-- ── Main card ── -->
