@@ -164,6 +164,7 @@ watch(() => activeEntry.value?.href, () => {
 
 <style scoped>
 .nav {
+    mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 28px), transparent 100%);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
 }
