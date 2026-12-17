@@ -16,7 +16,6 @@ import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
-import DateFilter from '@/components/shared/DateFilter.vue';
 import ExportBar from '@/components/shared/ExportBar.vue';
 import Modal from '@/components/shared/Modal.vue';
 import StatCard from '@/components/shared/StatCard.vue';
@@ -349,13 +348,16 @@ const currentDeptLabel = computed(() =>
         : 'كل الحجوزات',
 );
 
-function applyFilter(from: string, to: string) {
-    dateFrom.value = from;
-    dateTo.value = to;
-    applySearch();
-}
+const hasActiveFilters = computed(() =>
+    Boolean(
+        search.value || selectedStatus.value || dateFrom.value || dateTo.value,
+    ),
+);
 
-function clearDateFilter() {
+/** Resets search, status and dates; the department tab is kept. */
+function clearFilters() {
+    search.value = '';
+    selectedStatus.value = '';
     dateFrom.value = '';
     dateTo.value = '';
     applySearch();
@@ -570,63 +572,78 @@ const isDeleteModalOpen = computed({
         </button>
     </div>
 
-    <!-- Toolbar: filters on left, action on right -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-            <!-- Status Filter -->
-            <div
-                class="flex items-center gap-2 rounded-[7px] border border-hospital-border bg-white px-2 py-1"
-            >
-                <span
-                    class="text-[10px] font-bold text-hospital-text-3 uppercase"
-                    >الحالة:</span
-                >
-                <select
-                    v-model="selectedStatus"
-                    class="bg-transparent text-[12px] font-bold text-hospital-text focus:outline-none"
-                    @change="applySearch"
-                >
-                    <option value="">كل الحالات</option>
-                    <option
-                        v-for="opt in visibleStatusOptions"
-                        :key="opt.value"
-                        :value="opt.value"
-                    >
-                        {{ opt.label }}
-                    </option>
-                </select>
-            </div>
-
-            <DateFilter
-                :from="dateFrom"
-                :to="dateTo"
-                @apply="applyFilter"
-                @clear="clearDateFilter"
+    <!-- Filter bar: every filter applies as soon as it changes -->
+    <div
+        class="mb-4 flex flex-wrap items-center gap-2 rounded-[var(--rl)] border border-hospital-border bg-hospital-surface p-2 [box-shadow:var(--sh)]"
+    >
+        <label
+            class="flex h-9 min-w-[260px] flex-1 items-center gap-2 rounded-lg border border-hospital-border bg-hospital-bg px-3 focus-within:border-hospital-primary"
+        >
+            <Search class="h-4 w-4 shrink-0 text-hospital-text-3" />
+            <input
+                v-model="search"
+                type="search"
+                placeholder="بحث باسم المريض أو رقم الملف..."
+                class="h-full flex-1 bg-transparent text-[13px] text-hospital-text placeholder-hospital-text-3 focus:outline-none"
+                @keyup.enter="applySearch"
             />
+        </label>
 
-            <!-- Search Bar -->
-            <div
-                class="search-bar flex min-w-[240px] items-center gap-[7px] rounded-[7px] border border-hospital-border bg-white px-[11px]"
+        <select
+            v-model="selectedStatus"
+            aria-label="الحالة"
+            class="h-9 rounded-lg border border-hospital-border bg-hospital-bg px-3 text-[13px] text-hospital-text focus:border-hospital-primary focus:outline-none"
+        >
+            <option value="">الحجوزات النشطة</option>
+            <option
+                v-for="opt in visibleStatusOptions"
+                :key="opt.value"
+                :value="opt.value"
             >
-                <Search class="h-[14px] w-[14px] text-hospital-text-3" />
-                <input
-                    v-model="search"
-                    type="text"
-                    placeholder="بحث باسم المريض أو رقم الملف..."
-                    class="flex-1 bg-transparent px-1 py-[7px] text-[12px] text-hospital-text placeholder-hospital-text-3 focus:outline-none"
-                    @keyup.enter="applySearch"
-                />
-            </div>
+                {{ opt.label }}
+            </option>
+        </select>
+
+        <div
+            class="flex h-9 items-center gap-1.5 rounded-lg border border-hospital-border bg-hospital-bg px-2 text-[13px] text-hospital-text-2"
+        >
+            <span class="text-xs font-semibold text-hospital-text-3">من</span>
+            <input
+                v-model="dateFrom"
+                type="date"
+                aria-label="من تاريخ"
+                class="bg-transparent text-[13px] text-hospital-text focus:outline-none"
+                @change="applySearch"
+            />
+            <span class="text-xs font-semibold text-hospital-text-3">إلى</span>
+            <input
+                v-model="dateTo"
+                type="date"
+                aria-label="إلى تاريخ"
+                :min="dateFrom || undefined"
+                class="bg-transparent text-[13px] text-hospital-text focus:outline-none"
+                @change="applySearch"
+            />
         </div>
 
         <button
+            v-if="hasActiveFilters"
             type="button"
-            class="btn btn-p flex items-center gap-1.5 rounded-[7px] bg-hospital-primary px-[13px] py-[7px] text-[12px] font-bold text-white shadow-sm transition-all hover:bg-hospital-primary-light active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100"
+            class="flex h-9 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-hospital-text-2 hover:bg-hospital-bg hover:text-hospital-danger"
+            @click="clearFilters"
+        >
+            <X class="h-3.5 w-3.5" />
+            مسح الفلاتر
+        </button>
+
+        <button
+            type="button"
+            class="ms-auto flex h-9 items-center gap-1.5 rounded-lg bg-hospital-primary px-4 text-[13px] font-bold text-white shadow-sm transition-colors hover:bg-hospital-primary-light disabled:cursor-not-allowed disabled:opacity-50"
             :disabled="!canCreate"
             :title="canCreate ? undefined : NO_PERMISSION_TITLE"
             @click="openCreate()"
         >
-            <CalendarPlus class="h-3.5 w-3.5" />
+            <CalendarPlus class="h-4 w-4" />
             <span>حجز جديد</span>
         </button>
     </div>
