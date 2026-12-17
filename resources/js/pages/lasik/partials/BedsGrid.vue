@@ -224,7 +224,7 @@ function isOwnDept(surgery: Surgery): boolean {
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #7B2FA6;
+    background: var(--color-hospital-primary);
     color: #fff;
     border: none;
     border-radius: 8px;
@@ -237,7 +237,7 @@ function isOwnDept(surgery: Surgery): boolean {
     flex-shrink: 0;
     transition: background 0.15s;
 }
-.schedule-btn:hover { background: #6A2890; }
+.schedule-btn:hover { opacity: 0.9; }
 .schedule-btn:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .beds-grid {

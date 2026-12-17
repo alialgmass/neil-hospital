@@ -188,7 +188,7 @@ const laserProcedures = [
             <div class="flex items-center gap-2">
                 <select
                     v-model="statusFilter"
-                    class="rounded-lg border border-hospital-border bg-white px-2 py-1.5 text-xs text-hospital-text focus:border-[#1A8C5B] focus:outline-none"
+                    class="rounded-lg border border-hospital-border bg-hospital-bg px-3 py-2 text-sm text-hospital-text focus:border-hospital-primary focus:outline-none"
                     @change="applyFilters"
                 >
                     <option value="">جميع الحالات</option>
@@ -198,12 +198,12 @@ const laserProcedures = [
                     <option value="cancelled">ملغاة</option>
                 </select>
                 <button
-                    class="flex items-center gap-1.5 rounded-lg bg-[#1A8C5B] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#167a4e] disabled:cursor-not-allowed disabled:opacity-50"
+                    class="flex items-center gap-1.5 rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-hospital-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                     @click="canWrite && (showSchedule = true)"
                     :disabled="!canWrite"
                     :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                 >
-                    <CalendarPlus class="h-3.5 w-3.5" />
+                    <CalendarPlus class="h-4 w-4" />
                     جدولة ليزر
                 </button>
             </div>
@@ -362,7 +362,7 @@ const laserProcedures = [
                 <button
                     type="submit"
                     :disabled="scheduleForm.processing || !canWrite"
-                    class="rounded-lg bg-[#1A8C5B] px-4 py-2 text-sm font-medium text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                    class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white hover:bg-hospital-primary/90 disabled:opacity-60 disabled:cursor-not-allowed"
                     :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                 >
                     جدولة
@@ -413,7 +413,7 @@ const laserProcedures = [
                 <button
                     type="submit"
                     :disabled="reportForm.processing || !canWrite"
-                    class="rounded-lg bg-[#1A8C5B] px-4 py-2 text-sm font-medium text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                    class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white hover:bg-hospital-primary/90 disabled:opacity-60 disabled:cursor-not-allowed"
                     :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                 >
                     حفظ
