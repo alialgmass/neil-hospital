@@ -460,6 +460,72 @@ function submit() {
                     @update:model-value="(v) => Object.assign(form, v)"
                 />
 
+                <StatusSelector v-model="form.status" />
+
+                <div class="bk-section">
+                    <span class="bk-title bk-title-blue">ملاحظات</span>
+                    <textarea
+                        v-model="form.visit_note"
+                        rows="3"
+                        placeholder="أي ملاحظات إضافية على الحجز..."
+                        class="bk-input resize-none"
+                    />
+                </div>
+            </div>
+
+            <div>
+                <DepartmentSelector
+                    v-model="form.dept"
+                    :error="form.errors.dept"
+                />
+
+                <div v-if="showEyeSide" class="bk-section">
+                    <span class="bk-title bk-title-green">{{
+                        deptExtraTitle
+                    }}</span>
+                    <div class="bk-grid-2">
+                        <div
+                            :class="
+                                showBeds && orRooms.length ? 'col-span-2' : ''
+                            "
+                        >
+                            <EyeSideSelector
+                                v-model="form.eye_side"
+                                :error="form.errors.eye_side"
+                            />
+                        </div>
+                        <div
+                            v-if="showBeds"
+                            :class="orRooms.length ? 'col-span-2' : ''"
+                        >
+                            <BedPicker
+                                v-model="form.bed_id"
+                                :or-rooms="orRooms"
+                                :dept="form.dept"
+                                :current-surgery-id="
+                                    (props.booking?.surgery_id as string) ??
+                                    undefined
+                                "
+                                :error="form.errors.bed_id"
+                            />
+                        </div>
+                        <template v-if="showAnalysis">
+                            <AnalysisFields
+                                :model-value="{
+                                    analysis_type: form.analysis_type,
+                                    analysis_notes: form.analysis_notes,
+                                }"
+                                @update:model-value="
+                                    (v) => {
+                                        form.analysis_type = v.analysis_type;
+                                        form.analysis_notes = v.analysis_notes;
+                                    }
+                                "
+                            />
+                        </template>
+                    </div>
+                </div>
+
                 <ServiceSelect
                     :model-value="{
                         service_id: form.service_id,
@@ -559,62 +625,6 @@ function submit() {
                     :is-insurance="isInsurance"
                     :net-amount="netAmount"
                 />
-            </div>
-
-            <div>
-                <DepartmentSelector
-                    v-model="form.dept"
-                    :error="form.errors.dept"
-                />
-
-                <div v-if="showEyeSide" class="bk-section">
-                    <span class="bk-title bk-title-green">{{
-                        deptExtraTitle
-                    }}</span>
-                    <div class="bk-grid-2">
-                        <div
-                            :class="
-                                showBeds && orRooms.length ? 'col-span-2' : ''
-                            "
-                        >
-                            <EyeSideSelector
-                                v-model="form.eye_side"
-                                :error="form.errors.eye_side"
-                            />
-                        </div>
-                        <div
-                            v-if="showBeds"
-                            :class="orRooms.length ? 'col-span-2' : ''"
-                        >
-                            <BedPicker
-                                v-model="form.bed_id"
-                                :or-rooms="orRooms"
-                                :dept="form.dept"
-                                :current-surgery-id="
-                                    (props.booking?.surgery_id as string) ??
-                                    undefined
-                                "
-                                :error="form.errors.bed_id"
-                            />
-                        </div>
-                        <template v-if="showAnalysis">
-                            <AnalysisFields
-                                :model-value="{
-                                    analysis_type: form.analysis_type,
-                                    analysis_notes: form.analysis_notes,
-                                }"
-                                @update:model-value="
-                                    (v) => {
-                                        form.analysis_type = v.analysis_type;
-                                        form.analysis_notes = v.analysis_notes;
-                                    }
-                                "
-                            />
-                        </template>
-                    </div>
-                </div>
-
-                <StatusSelector v-model="form.status" />
 
                 <BookingSummary
                     :patient-name="form.patient_name"
@@ -627,15 +637,6 @@ function submit() {
                     :show-amount="canViewPrices"
                 />
 
-                <div class="bk-section">
-                    <span class="bk-title bk-title-blue">ملاحظات</span>
-                    <textarea
-                        v-model="form.visit_note"
-                        rows="3"
-                        placeholder="أي ملاحظات إضافية على الحجز..."
-                        class="bk-input resize-none"
-                    />
-                </div>
             </div>
         </div>
         </div>
