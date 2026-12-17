@@ -103,7 +103,7 @@ watch(() => activeEntry.value?.href, revealActiveLink);
                     class="nav-item relative mx-2 mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-all duration-200"
                     :class="isActive(item.href)
                         ? 'bg-white/15 font-bold text-white shadow-sm'
-                        : 'text-white/60 hover:bg-white/10 hover:text-white'"
+                        : 'text-white/75 hover:bg-white/10 hover:text-white'"
                 >
                     <!-- Active accent bar -->
                     <div
@@ -114,7 +114,7 @@ watch(() => activeEntry.value?.href, revealActiveLink);
                     <component
                         :is="item.icon"
                         class="h-[17px] w-[17px] shrink-0 transition-colors"
-                        :class="isActive(item.href) ? 'text-hospital-accent' : 'opacity-50'"
+                        :class="isActive(item.href) ? 'text-hospital-accent' : 'opacity-70'"
                     />
                     <span class="truncate">{{ item.title }}</span>
                 </Link>
