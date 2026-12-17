@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next';
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 
 interface Props {
     modelValue: boolean;
     title?: string;
     size?: 'sm' | 'md' | 'lg' | 'xl';
     closeable?: boolean;
+    /** Body neither pads nor scrolls; the slot manages its own scroll area and footer. */
+    flush?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     title: '',
     size: 'md',
     closeable: true,
+    flush: false,
 });
 
 const emit = defineEmits<{
@@ -35,7 +38,18 @@ close();
 }
 }
 
-onMounted(() => document.addEventListener('keydown', onKeydown));
+/**
+ * Teleport only in the browser (same as doctors/Claims.vue): Inertia SSR does
+ * not emit teleported content, so hydrating a server-rendered teleport leaves
+ * Vue with detached nodes and the first open throws
+ * "Cannot read properties of null (reading 'insertBefore')".
+ */
+const isMounted = ref(false);
+
+onMounted(() => {
+    isMounted.value = true;
+    document.addEventListener('keydown', onKeydown);
+});
 onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 
 const sizeClasses: Record<string, string> = {
@@ -47,7 +61,7 @@ const sizeClasses: Record<string, string> = {
 </script>
 
 <template>
-    <Teleport to="body">
+    <Teleport v-if="isMounted" to="body">
         <Transition name="modal">
             <div
                 v-if="modelValue"
@@ -84,7 +98,7 @@ const sizeClasses: Record<string, string> = {
                     </slot>
 
                     <!-- Body -->
-                    <div class="flex-1 overflow-y-auto px-6 py-5">
+                    <div :class="flush ? 'flex min-h-0 flex-1 flex-col' : 'flex-1 overflow-y-auto px-6 py-5'">
                         <slot />
                     </div>
 

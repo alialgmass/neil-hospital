@@ -59,10 +59,13 @@ return [
 
     'storage' => [
         'database' => [
-            'connection' => env('DB_CONNECTION', 'mysql'),
+            'connection' => env('TELESCOPE_DB_CONNECTION', 'logs'),
             'chunk' => 1000,
         ],
     ],
+
+    // Entries older than this are removed by the scheduled telescope:prune.
+    'prune_hours' => (int) env('TELESCOPE_PRUNE_HOURS', 48),
 
     /*
     |--------------------------------------------------------------------------

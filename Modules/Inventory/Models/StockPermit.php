@@ -3,6 +3,7 @@
 namespace Modules\Inventory\Models;
 
 use App\Enums\Department;
+use App\Enums\EyeSide;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +20,11 @@ class StockPermit extends Model
         'type',
         'department',
         'reason',
+        'patient_name',
+        'file_no',
+        'eye',
+        'doctor_id',
+        'insurance_company_id',
         'notes',
         'created_by',
     ];
@@ -26,6 +32,7 @@ class StockPermit extends Model
     protected $casts = [
         'type' => PermitType::class,
         'department' => Department::class,
+        'eye' => EyeSide::class,
     ];
 
     public function items(): HasMany

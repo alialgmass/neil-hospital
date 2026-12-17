@@ -8,13 +8,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Modules\Inventory\Enums\InvoiceStatus;
+use Modules\Inventory\Enums\PurchasePayMethod;
 
 class PurchaseInvoice extends Model
 {
     use HasUlids;
 
     protected $fillable = [
-        'invoice_no', 'supplier_id', 'invoice_date', 'subtotal', 'discount',
+        'invoice_no', 'supplier_invoice_no', 'pay_method', 'supplier_id', 'invoice_date', 'subtotal', 'discount',
         'total', 'paid_amount', 'remaining', 'status', 'notes', 'created_by',
     ];
 
@@ -26,6 +27,7 @@ class PurchaseInvoice extends Model
         'paid_amount' => 'decimal:2',
         'remaining' => 'decimal:2',
         'status' => InvoiceStatus::class,
+        'pay_method' => PurchasePayMethod::class,
     ];
 
     public function supplier(): BelongsTo

@@ -10,6 +10,7 @@ use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Doctor\Models\Doctor;
+use Modules\Doctor\Services\DoctorClaimsService;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -40,6 +41,21 @@ class PayBookingTest extends TestCase
             'group' => AccountGroup::Liabilities, 'nature' => AccountNature::Credit,
             'balance' => 0, 'is_active' => true,
         ]);
+        Account::create([
+            'code' => '1010', 'name' => 'الخزنة الرئيسية',
+            'group' => AccountGroup::Assets, 'nature' => AccountNature::Debit,
+            'balance' => 0, 'is_active' => true,
+        ]);
+        Account::create([
+            'code' => '1020', 'name' => 'البنك — الحساب الجاري',
+            'group' => AccountGroup::Assets, 'nature' => AccountNature::Debit,
+            'balance' => 0, 'is_active' => true,
+        ]);
+        Account::create([
+            'code' => '4010', 'name' => 'إيرادات العيادة الخارجية (كشف)',
+            'group' => AccountGroup::Revenues, 'nature' => AccountNature::Credit,
+            'balance' => 0, 'is_active' => true,
+        ]);
     }
 
     private function createBooking(array $overrides = []): Booking
@@ -60,13 +76,16 @@ class PayBookingTest extends TestCase
         ], $overrides));
     }
 
-    public function test_pay_booking_updates_price_and_paid_amount(): void
+    public function test_pay_booking_records_the_payment_without_repricing(): void
     {
-        $booking = $this->createBooking(['price' => 0]);
+        // The pay modal only ever collects an amount and a method — it has no
+        // price input, so the backend must never write `price` from the
+        // payment. Doing so also used to make netDue compare the payment
+        // against itself, marking a partially-paid booking fully settled.
+        $booking = $this->createBooking(['price' => 1000]);
 
         $this->actingAs($this->user)
             ->patch("/booking/{$booking->id}/pay", [
-                'price' => 300,
                 'paid_amount' => 300,
                 'pay_method' => 'cash',
             ])
@@ -74,9 +93,9 @@ class PayBookingTest extends TestCase
 
         $this->assertDatabaseHas('bookings', [
             'id' => $booking->id,
-            'price' => 300,
+            'price' => 1000,
             'paid_amount' => 300,
-            'pay_status' => 'paid',
+            'pay_status' => 'partial',
         ]);
     }
 
@@ -88,7 +107,6 @@ class PayBookingTest extends TestCase
         $booking = $this->createBooking(['doctor_id' => $doctor->id]);
 
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
-            'price' => 1000,
             'paid_amount' => 1000,
             'pay_method' => 'cash',
         ]);
@@ -109,13 +127,11 @@ class PayBookingTest extends TestCase
         $booking = $this->createBooking(['doctor_id' => $doctor->id, 'price' => 500]);
 
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
-            'price' => 500,
             'paid_amount' => 200,
             'pay_method' => 'cash',
         ]);
 
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
-            'price' => 500,
             'paid_amount' => 300,
             'pay_method' => 'cash',
         ]);
@@ -126,5 +142,114 @@ class PayBookingTest extends TestCase
 
         $this->assertCount(1, $entries, 'Fixed doctor fee should only be posted once, on the first payment');
         $this->assertEquals(50.0, (float) $entries->first()->amount);
+    }
+
+    public function test_paying_zero_on_a_cash_booking_writes_off_the_price_as_doctor_debt(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. منى', 'fee_type' => 'fixed', 'fee_value' => 50, 'is_active' => true,
+        ]);
+        $booking = $this->createBooking(['doctor_id' => $doctor->id, 'price' => 1000]);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0,
+            'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('bookings', [
+            'id' => $booking->id,
+            'paid_amount' => 0,
+            'pay_status' => 'paid',
+        ]);
+        // Nothing was collected, so nothing is posted: no cash, no dues, and
+        // the debt itself is booked only when the doctor's period is paid out.
+        $this->assertSame(0, JournalEntry::where('reference', $booking->file_no)->count());
+        $this->assertDatabaseCount('doctor_debt_settlements', 0);
+
+        // The claims report must show this booking as 0 مستحق (written off),
+        // not a normal computed share — see DoctorClaimsService.
+        $result = app(DoctorClaimsService::class)
+            ->calculateClaims($doctor->id, '2026-01-01', '2026-12-31');
+
+        $this->assertEquals(0.0, $result['rows'][0]['dr_share']);
+        $this->assertEquals(1000.0, $result['rows'][0]['debt_incurred']);
+        $this->assertEquals(1000.0, $result['doctor']['debt_balance']);
+    }
+
+    public function test_paying_zero_twice_never_incurs_the_debt_twice(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. هند', 'fee_type' => 'fixed', 'fee_value' => 50, 'is_active' => true,
+        ]);
+        $booking = $this->createBooking(['doctor_id' => $doctor->id, 'price' => 1000]);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0,
+            'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0,
+            'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $this->assertEquals(1000.0, $this->doctorDebt($doctor));
+    }
+
+    public function test_paying_zero_on_an_insurance_booking_does_not_incur_doctor_debt(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. كريم', 'fee_type' => 'fixed', 'fee_value' => 50, 'is_active' => true,
+        ]);
+        $booking = $this->createBooking(['doctor_id' => $doctor->id, 'price' => 1000, 'pay_method' => 'insurance']);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0,
+            'pay_method' => 'insurance',
+        ])->assertRedirect();
+
+        $this->assertEquals(0.0, $this->doctorDebt($doctor));
+    }
+
+    /** Debt is only a case the patient paid nothing for — a partly collected one is not. */
+    public function test_paying_zero_on_a_partially_paid_booking_puts_no_debt_on_the_doctor(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. عادل', 'fee_type' => 'fixed', 'fee_value' => 50, 'is_active' => true,
+        ]);
+        $booking = $this->createBooking([
+            'doctor_id' => $doctor->id, 'price' => 1000, 'paid_amount' => 400, 'pay_status' => 'partial',
+        ]);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0,
+            'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('bookings', ['id' => $booking->id, 'pay_status' => 'paid']);
+        $this->assertEquals(0.0, $this->doctorDebt($doctor));
+    }
+
+    public function test_paying_zero_on_an_already_paid_booking_is_rejected(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. سامي', 'fee_type' => 'fixed', 'fee_value' => 50, 'is_active' => true,
+        ]);
+        $booking = $this->createBooking([
+            'doctor_id' => $doctor->id, 'price' => 1000, 'paid_amount' => 1000, 'pay_status' => 'paid',
+        ]);
+
+        $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
+            'paid_amount' => 0,
+            'pay_method' => 'cash',
+        ])->assertRedirect();
+
+        $this->assertEquals(0.0, $this->doctorDebt($doctor));
+    }
+
+    private function doctorDebt(Doctor $doctor): float
+    {
+        return (float) app(DoctorClaimsService::class)
+            ->calculateClaims($doctor->id, null, null)['doctor']['debt_balance'];
     }
 }

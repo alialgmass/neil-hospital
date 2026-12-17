@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends object">
-import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-vue-next';
+import { ChevronUp, ChevronDown, ChevronsUpDown, Inbox } from 'lucide-vue-next';
 import { computed } from 'vue';
 
 interface Column {
@@ -80,7 +80,7 @@ return Array.from({ length: total }, (_, i) => i + 1);
                         v-for="col in columns"
                         :key="col.key"
                         :class="[
-                            'px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-hospital-text-2 select-none',
+                            'px-4 py-3 text-right text-xs font-semibold whitespace-nowrap uppercase tracking-wide text-hospital-text-2 select-none',
                             col.headerClass,
                             col.sortable ? 'cursor-pointer hover:text-hospital-primary' : '',
                         ]"
@@ -100,7 +100,13 @@ return Array.from({ length: total }, (_, i) => i + 1);
             <tbody>
                 <tr v-if="rows.length === 0">
                     <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="py-12 text-center text-hospital-text-3">
-                        {{ emptyText }}
+                        <div class="flex flex-col items-center gap-2">
+                            <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-hospital-bg">
+                                <Inbox class="h-5 w-5" />
+                            </span>
+                            <span class="text-sm font-medium">{{ emptyText }}</span>
+                            <slot name="empty" />
+                        </div>
                     </td>
                 </tr>
                 <tr

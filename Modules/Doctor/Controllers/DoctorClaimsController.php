@@ -3,11 +3,14 @@
 namespace Modules\Doctor\Controllers;
 
 use App\Http\Controllers\Controller;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
+use Modules\Doctor\Http\Requests\RecordDoctorPaymentRequest;
 use Modules\Doctor\Services\DoctorClaimsService;
 
 class DoctorClaimsController extends Controller
@@ -15,6 +18,7 @@ class DoctorClaimsController extends Controller
     public function __construct(
         private readonly DoctorClaimsService $claimsService,
         private readonly RecordDoctorPaymentAction $recordPayment,
+        private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
     ) {}
 
     public function index(): Response
@@ -35,29 +39,52 @@ class DoctorClaimsController extends Controller
         $from = request('from');
         $to = request('to');
 
+        $claims = $doctorId ? $this->claimsService->calculateClaims($doctorId, $from, $to) : null;
+
+        if ($claims !== null) {
+            // Debt the period still has to book: offered as a zero-amount settlement when nothing is due in cash.
+            $claims['unposted_debt'] = $from && $to
+                ? $this->postDoctorDebtDeduction->unpostedDebt($doctorId, $from, $to)
+                : 0.0;
+        }
+
         return Inertia::render('doctors/Claims', [
             'summaries' => $this->claimsService->summarizeAll($from, $to),
-            'claims' => $doctorId
-                ? $this->claimsService->calculateClaims($doctorId, $from, $to)
-                : null,
+            'claims' => $claims,
             'filters' => ['doctor_id' => $doctorId, 'from' => $from, 'to' => $to],
         ]);
     }
 
-    public function pay(Request $request): RedirectResponse
+    /**
+     * The most a payout for this doctor and period may be (the pay forms
+     * check it before submitting; RecordDoctorPaymentAction enforces it).
+     */
+    public function netDue(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'doctor_id' => ['required', 'exists:doctors,id'],
-            'amount' => ['required', 'numeric', 'min:0.01'],
-            'period_from' => ['nullable', 'date'],
-            'period_to' => ['nullable', 'date'],
-            'paid_at' => ['required', 'date'],
-            'method' => ['required', 'in:cash,transfer'],
-            'notes' => ['nullable', 'string'],
+            'doctor_id' => ['required', 'string', 'exists:doctors,id'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
         ]);
 
-        $this->recordPayment->execute($data);
+        $from = $data['from'] ?? null;
+        $to = $data['to'] ?? null;
+        $claims = $this->claimsService->calculateClaims($data['doctor_id'], $from, $to);
 
-        return back()->with('success', 'تم تسجيل الدفعة بنجاح.');
+        return response()->json([
+            'net_due' => (float) $claims['net_due'],
+            'unposted_debt' => $from && $to
+                ? $this->postDoctorDebtDeduction->unpostedDebt($data['doctor_id'], $from, $to)
+                : 0.0,
+        ]);
+    }
+
+    public function pay(RecordDoctorPaymentRequest $request): RedirectResponse
+    {
+        $payment = $this->recordPayment->execute($request->validated(), capAtNetDue: true);
+
+        return back()->with('success', (float) $payment->amount > 0
+            ? 'تم تسجيل الدفعة بنجاح.'
+            : 'تم ترحيل مديونية الطبيب عن الفترة إلى القيود (دفعة صفر).');
     }
 }
