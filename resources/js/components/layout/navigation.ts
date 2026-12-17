@@ -5,7 +5,7 @@ import {
     FlaskConical,
     Scissors,
     Zap,
-    Dot,
+    Crosshair,
     UserCog,
     Wallet,
     FileSpreadsheet,
@@ -75,7 +75,7 @@ export const navGroups: NavGroup[] = [
             { title: 'الفحوصات', href: '/labs', icon: FlaskConical, permission: 'labs.view', module: 'labs' },
             { title: 'العمليات', href: '/surgery', icon: Scissors, permission: 'surgery.view', module: 'surgery' },
             { title: 'الليزك', href: '/lasik', icon: Zap, permission: 'lasik.view', module: 'lasik' },
-            { title: 'الليزر', href: '/laser', icon: Dot, permission: 'laser.view', module: 'laser' },
+            { title: 'الليزر', href: '/laser', icon: Crosshair, permission: 'laser.view', module: 'laser' },
         ],
     },
     {
