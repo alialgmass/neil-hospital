@@ -494,7 +494,7 @@ class DoctorClaimsService
      */
     public function insuranceEntitlementAmount(Doctor $doctor, object $booking): float
     {
-        $fee = $this->shareLookup->doctorFixedFee($doctor, $booking->service_id);
+        $fee = $this->shareLookup->insuranceFee($doctor, $booking->service_id);
 
         return max(0.0, round($fee - $this->delegatedTotal($booking->id), 2));
     }

@@ -6,6 +6,7 @@ use App\Enums\EyeSide;
 use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Modules\Admin\Models\Setting;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Models\Doctor;
 
@@ -15,6 +16,9 @@ use Modules\Doctor\Models\Doctor;
  */
 class DoctorShareLookup
 {
+    /** Settings key of the center's default doctor fee for insurance cases. */
+    public const INSURANCE_DEFAULT_FEE_SETTING = 'insurance_default_doctor_fee';
+
     /**
      * Rows preloaded by batch() for the duration of one claims calculation —
      * null outside a batch, so every lookup then reads live from the database.
@@ -197,6 +201,27 @@ class DoctorShareLookup
         }
 
         return (float) (Service::whereKey($serviceId)->value('default_dr_fee') ?? 0);
+    }
+
+    /**
+     * The doctor's fee on an insurance case: their fixed fee for the
+     * service, or — when neither the doctor nor the service sets one — the
+     * center's default insurance fee (settings), so a case never silently
+     * earns the doctor nothing.
+     */
+    public function insuranceFee(Doctor $doctor, ?string $serviceId): float
+    {
+        $fee = $this->doctorFixedFee($doctor, $serviceId);
+
+        return $fee > 0 ? $fee : (self::insuranceDefaultFee() ?? 0.0);
+    }
+
+    /** The center's default doctor fee for insurance cases, or null when unset. */
+    public static function insuranceDefaultFee(): ?float
+    {
+        $fee = (float) Setting::getValue(self::INSURANCE_DEFAULT_FEE_SETTING, 0);
+
+        return $fee > 0 ? $fee : null;
     }
 
     /** The service row preloaded by batch(), when one is running and covers it. */

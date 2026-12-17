@@ -5,6 +5,7 @@ namespace Modules\Reporting\Services;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Admin\Enums\SystemModule;
+use Modules\Admin\Models\ActivityLog;
 use Modules\Booking\Models\Booking;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
@@ -700,19 +701,12 @@ class ReportingService
     // 13. System Log Report
     public function systemLog(string $from, string $to, ?string $module = null): array
     {
-        $rows = DB::table('activity_logs')
-            ->leftJoin('users', 'activity_logs.user_id', '=', 'users.id')
-            ->select(
-                'users.name as user_name',
-                'activity_logs.action',
-                'activity_logs.module',
-                'activity_logs.description',
-                'activity_logs.ip_address',
-                'activity_logs.created_at',
-            )
-            ->when($module, fn ($q, $v) => $q->where('activity_logs.module', $v))
-            ->whereBetween('activity_logs.created_at', [$from, $to.' 23:59:59'])
-            ->orderByDesc('activity_logs.created_at')
+        // Separate connection: user_name is the snapshot taken when logged.
+        $rows = ActivityLog::query()->toBase()
+            ->select('user_name', 'action', 'module', 'description', 'ip_address', 'created_at')
+            ->when($module, fn ($q, $v) => $q->where('module', $v))
+            ->whereBetween('created_at', [$from, $to.' 23:59:59'])
+            ->orderByDesc('created_at')
             ->limit(500)
             ->get()
             ->toArray();

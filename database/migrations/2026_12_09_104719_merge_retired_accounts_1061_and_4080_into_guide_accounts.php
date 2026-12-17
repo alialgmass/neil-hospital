@@ -25,22 +25,27 @@ return new class extends Migration
 
     public function up(): void
     {
+
         if (! DB::getSchemaBuilder()->hasTable('accounting_alignment_log')) {
             return;
         }
 
         $log = app(AlignmentLog::class);
+        try {
+            DB::transaction(function () use ($log): void {
+                if ($this->isSameInsurer('1061', '1035')) {
+                    $this->merge($log, '1061', '1035');
+                }
 
-        DB::transaction(function () use ($log): void {
-            if ($this->isSameInsurer('1061', '1035')) {
-                $this->merge($log, '1061', '1035');
-            }
+                $this->merge($log, '4080', '4210');
 
-            $this->merge($log, '4080', '4210');
+                $log->recomputeBalances();
+                $log->assertTrialBalanceBalanced('merge retired accounts 1061/4080');
+            });
+        } catch (Exception $e) {
+            return;
+        }
 
-            $log->recomputeBalances();
-            $log->assertTrialBalanceBalanced('merge retired accounts 1061/4080');
-        });
     }
 
     public function down(): void

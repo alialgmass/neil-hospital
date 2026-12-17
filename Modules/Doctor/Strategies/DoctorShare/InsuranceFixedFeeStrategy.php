@@ -24,7 +24,7 @@ class InsuranceFixedFeeStrategy implements DoctorShareStrategy
     public function calculate(DoctorShareContext $context): float
     {
         return $context->isFirstPayment
-            ? $this->lookup->doctorFixedFee($context->doctor, $context->serviceId)
+            ? $this->lookup->insuranceFee($context->doctor, $context->serviceId)
             : 0.0;
     }
 }

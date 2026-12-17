@@ -5,6 +5,7 @@ namespace Modules\Admin\Actions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Modules\Admin\Models\ActivityLog;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\BookingService;
 use Modules\Clinic\Models\ClinicSheet;
@@ -37,7 +38,7 @@ class WipeBookingsAction
             DB::table('dr_payments')->delete();
             DB::table('insurance_claims')->delete();
             // Insurance collection audit trail, approvals and day closures.
-            DB::table('activity_logs')->where('module', 'insurance_collection')->delete();
+            ActivityLog::query()->where('module', 'insurance_collection')->delete();
             foreach (['insurance_audit_logs', 'insurance_collection_approvals', 'insurance_collection_closures', 'patient_cash_entries'] as $table) {
                 if (Schema::hasTable($table)) {
                     DB::table($table)->delete();
@@ -100,11 +101,12 @@ class WipeBookingsAction
             // 9. Booking services
             BookingService::whereIn('booking_id', $bookingIds)->delete();
 
-            // 10. Activity logs for bookings
-            DB::table('activity_logs')
-                ->where('module', 'booking')
-                ->orWhereIn('record_id', $bookingIds)
-                ->delete();
+            // 10. Activity logs for bookings (own SQLite connection: chunk the
+            // id list to stay under SQLite's bound-parameter limit).
+            ActivityLog::query()->where('module', 'booking')->delete();
+            foreach (array_chunk($bookingIds, 500) as $chunk) {
+                ActivityLog::query()->whereIn('record_id', $chunk)->delete();
+            }
 
             // 11. Delete all bookings
             Booking::query()->delete();

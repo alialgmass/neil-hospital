@@ -44,6 +44,7 @@ class ReverseBookingPaymentAction
         ])
             ->where('reference', $booking->file_no)
             ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
             ->get();
 
         foreach ($entries as $entry) {

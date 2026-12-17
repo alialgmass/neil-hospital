@@ -16,6 +16,7 @@ use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Service;
 use Modules\Booking\Services\BookingPriceResolver;
+use Modules\Doctor\Rules\InsuranceDoctorFeeIsSet;
 use Stringable;
 use Throwable;
 
@@ -51,7 +52,7 @@ class CreateBooking implements Approvable, RequiresPermission, Tool
             'patient_phone' => ['nullable', 'string', 'max:30'],
             'patient_age' => ['nullable', 'integer', 'min:0', 'max:130'],
             'service_id' => ['nullable', 'string', 'exists:services,id'],
-            'doctor_id' => ['nullable', 'string', 'exists:doctors,id'],
+            'doctor_id' => ['nullable', 'string', 'exists:doctors,id', new InsuranceDoctorFeeIsSet],
             'visit_time' => ['nullable', 'date_format:H:i'],
             'price' => ['nullable', 'numeric', 'min:0'],
             'discount' => ['nullable', 'numeric', 'min:0'],
@@ -76,6 +77,12 @@ class CreateBooking implements Approvable, RequiresPermission, Tool
         $discount = (float) ($data['discount'] ?? 0);
         $insAmount = (float) ($data['ins_amount'] ?? 0);
         $paidAmount = (float) ($data['paid_amount'] ?? 0);
+        // Same rule as the booking form: the discount and the insurer's
+        // share together never exceed the price.
+        if (round($discount + $insAmount, 2) > round($price, 2)) {
+            return 'مجموع الخصم ونصيب التأمين لا يجب أن يتجاوز السعر.';
+        }
+
         $net = max(0, $price - $discount - $insAmount);
 
         $payStatus = match (true) {

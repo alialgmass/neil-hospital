@@ -6,6 +6,7 @@ use App\Enums\Department;
 use App\Enums\EyeSide;
 use App\Enums\KinshipDegree;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
+use Modules\Booking\Observers\BookingAccountingObserver;
 use Modules\Booking\States\BookingStatus;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Booking\States\CompletedState;
@@ -29,6 +31,7 @@ use Spatie\MediaLibrary\HasMedia;
 use Spatie\MediaLibrary\InteractsWithMedia;
 use Spatie\ModelStates\HasStates;
 
+#[ObservedBy(BookingAccountingObserver::class)]
 class Booking extends Model implements HasMedia
 {
     use HasStates;

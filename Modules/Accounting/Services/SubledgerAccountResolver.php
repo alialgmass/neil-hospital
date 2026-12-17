@@ -121,6 +121,7 @@ class SubledgerAccountResolver
         $candidates = DB::table('accounts')
             ->where('parent_id', $masterId)
             ->where('code', '!=', (string) $subledger->unassignedCode())
+            ->where('is_active', true)
             ->whereNotIn('id', $claimed ?: ['__none__'])
             ->orderBy('code')
             ->get(['id', 'name']);
@@ -131,7 +132,11 @@ class SubledgerAccountResolver
             }
         }
 
-        return null;
+        // The guide often carries a longer name ("خالد عبد العظيم محمد" for
+        // "خالد عبد العظيم"): take it when exactly one account extends the name.
+        $extensions = $candidates->filter(fn (object $candidate) => str_starts_with(self::normalizeName((string) $candidate->name), $target.' '));
+
+        return $extensions->count() === 1 ? $extensions->first()->id : null;
     }
 
     private function createAccount(Subledger $subledger, string $partyName): string

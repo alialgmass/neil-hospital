@@ -6,9 +6,11 @@ use App\Models\User;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
+use Modules\Admin\Models\Setting;
 use Modules\Booking\Models\InsuranceCompany;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Models\Doctor;
+use Modules\Doctor\Services\DoctorShareLookup;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -104,11 +106,32 @@ class DoctorEntitlementOnBookingTest extends TestCase
         $this->assertDatabaseHas('doctor_entitlements', ['amount' => 600]);
     }
 
-    public function test_no_entitlement_and_a_warning_when_no_fee_can_be_resolved(): void
+    public function test_an_insurance_booking_is_rejected_when_no_fee_can_be_resolved(): void
     {
         $this->doctor->services()->detach();
 
         $this->book(['pay_method' => 'insurance'])
+            ->assertSessionHasErrors('doctor_id');
+
+        $this->assertDatabaseCount('bookings', 0);
+        $this->assertDatabaseCount('doctor_entitlements', 0);
+    }
+
+    public function test_the_entitlement_falls_back_to_the_centers_default_insurance_fee(): void
+    {
+        $this->doctor->services()->detach();
+        Setting::setValue(DoctorShareLookup::INSURANCE_DEFAULT_FEE_SETTING, '750', 'accounting');
+
+        $this->book(['pay_method' => 'insurance'])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('doctor_entitlements', ['doctor_id' => $this->doctor->id, 'amount' => 750, 'source' => 'insurance']);
+    }
+
+    public function test_a_contract_booking_without_a_fee_is_still_saved_with_a_warning(): void
+    {
+        $this->doctor->services()->detach();
+
+        $this->book(['pay_method' => 'contract'])
             ->assertRedirect()
             ->assertSessionHas('warning');
 

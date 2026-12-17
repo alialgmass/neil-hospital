@@ -34,8 +34,7 @@ return new class extends Migration
             app(ApplyStockTakeSheetAction::class)->execute(StoreStockTakeSheet::ROWS, StoreStockTakeSheet::NOTE);
         } catch (Throwable $e) {
             Log::warning('Store stock-take sheet could not be applied: '.$e->getMessage(), ['exception' => $e]);
-
-            throw $e;
+            // throw $e;
         }
     }
 

@@ -3,11 +3,19 @@
 namespace Modules\Admin\Models;
 
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * Lives on its own connection (config activity-log.connection, the "logs"
+ * SQLite file by default): never join it to main-database tables.
+ */
 class ActivityLog extends Model
 {
+    use MassPrunable;
+
     public const UPDATED_AT = null; // immutable — no updated_at column
 
     protected $fillable = [
@@ -27,8 +35,23 @@ class ActivityLog extends Model
         'new_values' => 'array',
     ];
 
+    public function getConnectionName(): ?string
+    {
+        return config('activity-log.connection');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Entries past the retention window, removed by the scheduled model:prune.
+     *
+     * @return Builder<static>
+     */
+    public function prunable(): Builder
+    {
+        return static::where('created_at', '<', now()->subDays(config('activity-log.retention_days')));
     }
 }

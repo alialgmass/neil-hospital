@@ -33,6 +33,7 @@ class UpdateDoctorAction
             // The claims screen prices every case from the live fees — keep
             // the accrued dues in the ledger in step with a fee change.
             $this->syncBookingDoctorDues->resyncForDoctor($doctor->id);
+            $this->syncBookingDoctorDues->resyncPendingEntitlementsForDoctor($doctor->id);
         });
 
         $this->activityLogService->log(
