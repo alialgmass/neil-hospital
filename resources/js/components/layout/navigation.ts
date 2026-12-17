@@ -55,11 +55,14 @@ export interface NavGroup {
     label: string;
     icon: Component;
     items: NavEntry[];
+    /** Show the items directly, without a collapsible heading. */
+    flat?: boolean;
 }
 
 export const navGroups: NavGroup[] = [
     {
         label: 'الرئيسية',
+        flat: true,
         icon: LayoutDashboard,
         items: [
             { title: 'لوحة التحكم', href: '/dashboard', icon: LayoutDashboard, permission: 'dashboard' },

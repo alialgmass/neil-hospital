@@ -3,6 +3,7 @@ import { Link, usePage } from '@inertiajs/vue3';
 import { ChevronDown } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { findActiveNavEntry, navGroups } from '@/components/layout/navigation';
+import type { NavGroup } from '@/components/layout/navigation';
 import { usePermissions } from '@/composables/usePermissions';
 
 const page = usePage<{ permissions?: string[]; moduleStatus?: Record<string, boolean> }>();
@@ -32,22 +33,47 @@ function isActive(href: string): boolean {
     return activeEntry.value?.href === href;
 }
 
-// Collapsible state — open all groups by default
-const openGroups = ref<Set<string>>(new Set(
-    navGroups.map((g) => g.label)
-));
+const openGroupsStorageKey = 'sidebar.openGroups';
 
+function groupLabelOf(href: string | undefined): string | undefined {
+    return navGroups.find((group) => group.items.some((item) => item.href === href))?.label;
+}
 
-function toggleGroup(label: string) {
+function readStoredOpenGroups(): string[] {
+    try {
+        const stored = JSON.parse(localStorage.getItem(openGroupsStorageKey) ?? '[]');
+
+        return Array.isArray(stored) ? stored.filter((label): label is string => typeof label === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+/** Groups the person opened stay open; the group holding the current page always opens. */
+const openGroups = ref<Set<string>>(new Set());
+
+function openActiveGroup(): void {
+    const label = groupLabelOf(activeEntry.value?.href);
+
+    if (label) {
+        openGroups.value.add(label);
+    }
+}
+
+openActiveGroup();
+
+function toggleGroup(label: string): void {
     if (openGroups.value.has(label)) {
         openGroups.value.delete(label);
     } else {
         openGroups.value.add(label);
     }
+
+    localStorage.setItem(openGroupsStorageKey, JSON.stringify([...openGroups.value]));
 }
 
-function isOpen(label: string): boolean {
-    return openGroups.value.has(label);
+function isOpen(group: NavGroup): boolean {
+    return group.flat === true || openGroups.value.has(group.label);
 }
 
 const navElement = useTemplateRef<HTMLElement>('navElement');
@@ -70,8 +96,14 @@ async function revealActiveLink(): Promise<void> {
     }
 }
 
-onMounted(revealActiveLink);
-watch(() => activeEntry.value?.href, revealActiveLink);
+onMounted(() => {
+    readStoredOpenGroups().forEach((label) => openGroups.value.add(label));
+    revealActiveLink();
+});
+watch(() => activeEntry.value?.href, () => {
+    openActiveGroup();
+    revealActiveLink();
+});
 </script>
 
 <template>
@@ -79,20 +111,21 @@ watch(() => activeEntry.value?.href, revealActiveLink);
         <template v-for="group in visibleGroups" :key="group.label">
             <!-- Group Header -->
             <button
+                v-if="!group.flat"
                 class="group-header mx-2 mt-4 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-right text-[11.5px] font-semibold text-white/50 transition-colors duration-200 first:mt-1 hover:text-white/80"
-                :aria-expanded="isOpen(group.label)"
+                :aria-expanded="isOpen(group)"
                 @click="toggleGroup(group.label)"
             >
                 <span>{{ group.label }}</span>
                 <ChevronDown
                     class="h-3 w-3 shrink-0 transition-transform duration-200"
-                    :class="isOpen(group.label) ? 'rotate-0' : 'rotate-90'"
+                    :class="isOpen(group) ? 'rotate-0' : 'rotate-90'"
                 />
             </button>
 
             <!-- Items -->
             <div
-                v-if="isOpen(group.label)"
+                v-if="isOpen(group)"
                 class="flex flex-col gap-0.5 mt-1"
             >
                 <Link
