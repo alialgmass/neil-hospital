@@ -775,11 +775,10 @@ const isDeleteModalOpen = computed({
                         'text-hospital-primary':
                             (row as Booking).status === 'confirmed',
                         'text-hospital-accent':
-                            (row as Booking).status === 'in_progress',
+                            (row as Booking).status === 'in_progress' ||
+                            (row as Booking).status === 'completed_electronic',
                         'text-hospital-success':
                             (row as Booking).status === 'completed',
-                        'text-hospital-accent':
-                            (row as Booking).status === 'completed_electronic',
                         'text-hospital-danger':
                             (row as Booking).status === 'cancelled',
                     }"
