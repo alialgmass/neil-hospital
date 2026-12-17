@@ -3,7 +3,6 @@ import { Link, usePage } from '@inertiajs/vue3';
 import { ChevronDown } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { findActiveNavEntry, navGroups } from '@/components/layout/navigation';
-import type { NavGroup } from '@/components/layout/navigation';
 import { usePermissions } from '@/composables/usePermissions';
 
 const page = usePage<{ permissions?: string[]; moduleStatus?: Record<string, boolean> }>();
@@ -31,10 +30,6 @@ const activeEntry = computed(() => findActiveNavEntry(page.url));
 
 function isActive(href: string): boolean {
     return activeEntry.value?.href === href;
-}
-
-function groupHasActive(group: NavGroup): boolean {
-    return group.items.some((item) => isActive(item.href));
 }
 
 // Collapsible state — open all groups by default
@@ -84,15 +79,14 @@ watch(() => activeEntry.value?.href, revealActiveLink);
         <template v-for="group in visibleGroups" :key="group.label">
             <!-- Group Header -->
             <button
-                class="group-header flex w-full items-center gap-2.5 px-4 py-2.5 mt-2 text-right transition-all duration-200 hover:text-white"
-                :class="groupHasActive(group) ? 'text-white/80' : 'text-white/40'"
+                class="group-header mx-2 mt-4 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-right text-[11.5px] font-semibold text-white/50 transition-colors duration-200 first:mt-1 hover:text-white/80"
+                :aria-expanded="isOpen(group.label)"
                 @click="toggleGroup(group.label)"
             >
-                <component :is="group.icon" class="h-4 w-4 shrink-0 transition-colors" />
-                <span class="flex-1 text-[11px] font-bold uppercase tracking-[1px]">{{ group.label }}</span>
+                <span>{{ group.label }}</span>
                 <ChevronDown
-                    class="h-3.5 w-3.5 shrink-0 transition-transform duration-300"
-                    :class="isOpen(group.label) ? 'rotate-0' : 'rotate-180 opacity-40'"
+                    class="h-3 w-3 shrink-0 transition-transform duration-200"
+                    :class="isOpen(group.label) ? 'rotate-0' : 'rotate-90'"
                 />
             </button>
 
