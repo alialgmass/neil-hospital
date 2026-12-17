@@ -114,10 +114,11 @@ function isOwnDept(surgery: Surgery): boolean {
                 v-for="item in bedMap"
                 :key="item.bed.id"
                 class="bed-card"
+                :class="{ 'bed-card-free': !item.surgery }"
                 :style="
                     item.surgery
                         ? { background: isOwnDept(item.surgery) ? (statusColor[item.surgery.status] ?? 'var(--p)') : '#64748B' }
-                        : { background: '#BDC3C7', opacity: '0.75' }
+                        : undefined
                 "
                 @click="item.surgery && isOwnDept(item.surgery) ? emit('openCase', item.surgery) : canWrite && emit('scheduleNew')"
             >
@@ -159,8 +160,8 @@ function isOwnDept(surgery: Surgery): boolean {
 
                 <div v-else class="bed-card-empty">
                     <div class="text-2xl">🛏️</div>
-                    <p class="mt-1 text-[11px] opacity-80">سرير فارغ</p>
-                    <div class="mt-2 rounded bg-white/30 px-2 py-1 text-[10px]">+ جدولة ليزك</div>
+                    <p class="mt-1 text-[11px] text-hospital-text-3">سرير فارغ</p>
+                    <div class="bed-free-action">+ جدولة ليزك</div>
                 </div>
             </div>
         </div>
@@ -249,6 +250,7 @@ function isOwnDept(surgery: Surgery): boolean {
 }
 @media (min-width: 640px)  { .beds-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1024px) { .beds-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1280px) { .beds-grid { grid-template-columns: repeat(4, 1fr); } }
 
 .bed-card {
     border-radius: 10px;
@@ -300,5 +302,29 @@ function isOwnDept(surgery: Surgery): boolean {
 .bed-card-empty {
     padding: 20px 12px;
     text-align: center;
+}
+
+/* Free bed: light outlined tile with a clear schedule action, so occupied beds stand out. */
+.bed-card.bed-card-free {
+    background: var(--sf);
+    color: var(--t);
+    border: 1px dashed var(--br);
+    box-shadow: none;
+}
+.bed-card-free .bed-card-hd {
+    background: var(--bg);
+    color: var(--t2);
+}
+.bed-card-free .bed-card-empty {
+    padding: 12px;
+}
+.bed-free-action {
+    margin-top: 8px;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--pp);
+    color: var(--p);
 }
 </style>
