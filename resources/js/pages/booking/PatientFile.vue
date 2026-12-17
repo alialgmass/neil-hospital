@@ -23,7 +23,7 @@ import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
-import { formatDate } from '@/lib/date';
+import { formatShortDate } from '@/lib/date';
 import EyeSideSelector from '@/pages/booking/Partials/EyeSideSelector.vue';
 import { archive } from '@/routes';
 import booking from '@/routes/booking';
@@ -287,7 +287,7 @@ function fmt(n: number) {
     return Number(n).toLocaleString('en-US', { minimumFractionDigits: 2 });
 }
 function fmtDate(d: string) {
-    return formatDate(d);
+    return formatShortDate(d);
 }
 function isImage(mime: string): boolean {
     return mime.startsWith('image/');
@@ -582,7 +582,7 @@ function isImage(mime: string): boolean {
                         <div>
                             <p class="text-xs text-hospital-text-3">الخصم</p>
                             <p class="font-medium">
-                                {{ fmt(booking.discount ?? 0) }} ج
+                                {{ fmt(booking.discount ?? 0) }} ج.م
                             </p>
                         </div>
                         <div v-if="Number(booking.ins_amount) > 0">
@@ -590,13 +590,13 @@ function isImage(mime: string): boolean {
                                 حصة التأمين
                             </p>
                             <p class="font-medium">
-                                {{ fmt(booking.ins_amount) }} ج
+                                {{ fmt(booking.ins_amount) }} ج.م
                             </p>
                         </div>
                         <div>
                             <p class="text-xs text-hospital-text-3">المدفوع</p>
                             <p class="font-medium">
-                                {{ fmt(booking.paid_amount ?? 0) }} ج
+                                {{ fmt(booking.paid_amount ?? 0) }} ج.م
                             </p>
                         </div>
                         <div>
@@ -604,13 +604,13 @@ function isImage(mime: string): boolean {
                                 الصافي المستحق
                             </p>
                             <p class="font-medium">
-                                {{ fmt(netAmount(booking)) }} ج
+                                {{ fmt(netAmount(booking)) }} ج.م
                             </p>
                         </div>
                         <div v-if="remainingAmount(booking) > 0">
                             <p class="text-xs text-hospital-danger">المتبقي</p>
                             <p class="font-medium text-hospital-danger">
-                                {{ fmt(remainingAmount(booking)) }} ج
+                                {{ fmt(remainingAmount(booking)) }} ج.م
                             </p>
                         </div>
                     </div>
@@ -651,7 +651,7 @@ function isImage(mime: string): boolean {
                                 >{{
                                     fmt(booking.insurance_claim.invoice_amount)
                                 }}
-                                ج
+                                ج.م
                             </div>
                             <div>
                                 <span class="text-hospital-text-3"
@@ -659,7 +659,7 @@ function isImage(mime: string): boolean {
                                 >{{
                                     fmt(booking.insurance_claim.insurance_share)
                                 }}
-                                ج
+                                ج.م
                             </div>
                             <div>
                                 <span class="text-hospital-text-3"
@@ -667,13 +667,13 @@ function isImage(mime: string): boolean {
                                 >{{
                                     fmt(booking.insurance_claim.patient_share)
                                 }}
-                                ج
+                                ج.م
                             </div>
                             <div>
                                 <span class="text-hospital-text-3"
                                     >المحصّل: </span
                                 >{{ fmt(booking.insurance_claim.paid_amount) }}
-                                ج
+                                ج.م
                             </div>
                         </div>
                         <div v-if="booking.insurance_claim.claim_reference">

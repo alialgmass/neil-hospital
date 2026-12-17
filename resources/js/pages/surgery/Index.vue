@@ -15,6 +15,7 @@ import {
     usePermissions,
 } from '@/composables/usePermissions';
 import { useSupplyRows } from '@/composables/useSupplyRows';
+import { formatShortDate } from '@/lib/date';
 import surgeryRoutes from '@/routes/surgery';
 import { delegationAmountError } from '@/utils/delegations';
 
@@ -1030,11 +1031,10 @@ if (props.prefill) {
                 >
                     <span>التاريخ:</span
                     ><strong>{{
-                        (
+                        formatShortDate(
                             item.surgery.scheduled_at ??
-                            item.surgery.booking?.visit_date ??
-                            ''
-                        ).slice(0, 10)
+                                item.surgery.booking?.visit_date,
+                        )
                     }}</strong>
                 </p>
                 <p v-if="item.surgery.scheduled_at" class="bed-info-row">
