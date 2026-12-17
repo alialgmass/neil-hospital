@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link, usePage } from '@inertiajs/vue3';
 import { ChevronDown } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { findActiveNavEntry, navGroups } from '@/components/layout/navigation';
 import type { NavGroup } from '@/components/layout/navigation';
 import { usePermissions } from '@/composables/usePermissions';
@@ -54,10 +54,33 @@ function toggleGroup(label: string) {
 function isOpen(label: string): boolean {
     return openGroups.value.has(label);
 }
+
+const navElement = useTemplateRef<HTMLElement>('navElement');
+
+/** Bring the current page's entry into view when it sits outside the visible part of the menu. */
+async function revealActiveLink(): Promise<void> {
+    await nextTick();
+    const nav = navElement.value;
+    const activeLink = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+
+    if (!nav || !activeLink) {
+        return;
+    }
+
+    const isHidden = activeLink.offsetTop < nav.scrollTop
+        || activeLink.offsetTop + activeLink.offsetHeight > nav.scrollTop + nav.clientHeight;
+
+    if (isHidden) {
+        nav.scrollTop = activeLink.offsetTop - nav.clientHeight / 2;
+    }
+}
+
+onMounted(revealActiveLink);
+watch(() => activeEntry.value?.href, revealActiveLink);
 </script>
 
 <template>
-    <nav class="nav flex flex-col py-3 overflow-y-auto flex-1 select-none" dir="rtl">
+    <nav ref="navElement" class="nav relative flex flex-col py-3 overflow-y-auto flex-1 select-none" dir="rtl">
         <template v-for="group in visibleGroups" :key="group.label">
             <!-- Group Header -->
             <button
@@ -82,6 +105,7 @@ function isOpen(label: string): boolean {
                     v-for="item in group.items"
                     :key="item.href"
                     :href="item.href"
+                    :aria-current="isActive(item.href) ? 'page' : undefined"
                     class="nav-item relative mx-2 mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-all duration-200"
                     :class="isActive(item.href)
                         ? 'bg-white/15 font-bold text-white shadow-sm'
