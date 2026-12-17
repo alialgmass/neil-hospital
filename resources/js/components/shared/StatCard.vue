@@ -50,7 +50,7 @@ const colorMap: Record<string, string> = {
         </div>
 
         <div class="min-w-0 flex-1">
-            <p class="stat-lbl truncate text-xs font-semibold text-hospital-text-3">
+            <p class="stat-lbl text-xs leading-snug font-semibold text-hospital-text-3">
                 {{ label }}
             </p>
             <p class="mt-1 flex items-baseline gap-1 leading-none">

@@ -965,7 +965,8 @@ onMounted(() => {
     position: fixed;
     inset-inline-end: 24px;
     bottom: 24px;
-    z-index: 60;
+    /* Below shared modals (z-50) so it never covers their footer actions. */
+    z-index: 45;
     font-family: inherit;
 }
 .assistant-toggle {
