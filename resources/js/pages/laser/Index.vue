@@ -218,16 +218,6 @@ const laserProcedures = [
             empty-text="لا توجد جلسات ليزر مسجلة"
             @page="goToPage"
         >
-            <template #empty>
-                <button
-                    v-if="canWrite"
-                    class="mt-1 flex items-center gap-1.5 rounded-lg border border-hospital-primary px-3 py-1.5 text-xs font-medium text-hospital-primary transition-colors hover:bg-hospital-primary-pale"
-                    @click="showSchedule = true"
-                >
-                    <CalendarPlus class="h-3.5 w-3.5" />
-                    جدولة أول جلسة
-                </button>
-            </template>
             <template #cell-scheduled_at="{ value }">
                 {{
                     value

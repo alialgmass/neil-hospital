@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends object">
-import { ChevronUp, ChevronDown, ChevronsUpDown, Inbox } from 'lucide-vue-next';
+import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-vue-next';
 import { computed } from 'vue';
 
 interface Column {
@@ -100,13 +100,7 @@ return Array.from({ length: total }, (_, i) => i + 1);
             <tbody>
                 <tr v-if="rows.length === 0">
                     <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="py-12 text-center text-hospital-text-3">
-                        <div class="flex flex-col items-center gap-2">
-                            <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-hospital-bg">
-                                <Inbox class="h-5 w-5" />
-                            </span>
-                            <span class="text-sm font-medium">{{ emptyText }}</span>
-                            <slot name="empty" />
-                        </div>
+                        {{ emptyText }}
                     </td>
                 </tr>
                 <tr
