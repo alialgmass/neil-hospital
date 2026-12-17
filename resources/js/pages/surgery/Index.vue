@@ -937,12 +937,13 @@ if (props.prefill) {
     <!-- ── GRID VIEW (3 cols — matches HTML design) ── -->
     <div
         v-if="viewMode === 'grid'"
-        class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
     >
         <div
             v-for="(item, idx) in bedMap"
             :key="idx"
             class="bed-card group cursor-pointer"
+            :class="{ 'bed-card-free': !item.surgery }"
             :style="
                 item.surgery
                     ? {
@@ -951,7 +952,7 @@ if (props.prefill) {
                                   ? (bedBg[item.surgery.status] ?? '#27AE60')
                                   : '#E67E22',
                       }
-                    : { background: '#BDC3C7', opacity: '0.75' }
+                    : undefined
             "
             @click="
                 item.surgery && item.surgery.dept === dept
@@ -1084,10 +1085,8 @@ if (props.prefill) {
 
             <div v-else class="bed-card-empty">
                 <div class="text-2xl">🛏️</div>
-                <p class="mt-1 text-[11px] opacity-80">غرفة فارغة</p>
-                <div class="mt-2 rounded bg-white/30 px-2 py-1 text-[10px]">
-                    + جدولة عملية
-                </div>
+                <p class="mt-1 text-[11px] text-hospital-text-3">غرفة فارغة</p>
+                <div class="bed-free-action">+ جدولة عملية</div>
             </div>
         </div>
     </div>
@@ -2408,6 +2407,30 @@ if (props.prefill) {
 .bed-card-empty {
     padding: 20px 12px;
     text-align: center;
+}
+
+/* Free bed: light outlined tile with a clear schedule action, so occupied beds stand out. */
+.bed-card.bed-card-free {
+    background: var(--sf);
+    color: var(--t);
+    border: 1px dashed var(--br);
+    box-shadow: none;
+}
+.bed-card-free .bed-card-hd {
+    background: var(--bg);
+    color: var(--t2);
+}
+.bed-card-free .bed-card-empty {
+    padding: 12px;
+}
+.bed-free-action {
+    margin-top: 8px;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--pp);
+    color: var(--p);
 }
 
 /* ── Case Overlay ── */
