@@ -757,7 +757,7 @@ const isDeleteModalOpen = computed({
                 </span>
                 <span
                     v-else
-                    class="inline-block rounded-md bg-hospital-surface-2 px-2 py-0.5 text-[11px] font-medium text-hospital-text-3"
+                    class="inline-block whitespace-nowrap rounded-md bg-hospital-surface-2 px-2 py-0.5 text-[11px] font-medium text-hospital-text-3"
                 >
                     بدون تأمين
                 </span>
