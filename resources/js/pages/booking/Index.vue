@@ -768,18 +768,18 @@ const isDeleteModalOpen = computed({
             <template #cell-status="{ row }">
                 <select
                     :value="(row as Booking).status"
-                    class="rounded border border-hospital-border bg-white px-2 py-1 text-[11px] font-bold focus:ring-1 focus:ring-hospital-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+                    class="rounded border border-s-4 border-hospital-border bg-white px-2 py-1 text-[11px] font-bold text-hospital-text focus:ring-1 focus:ring-hospital-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
                     :class="{
-                        'text-hospital-warning':
+                        'border-s-hospital-warning':
                             (row as Booking).status === 'waiting',
-                        'text-hospital-primary':
+                        'border-s-hospital-primary':
                             (row as Booking).status === 'confirmed',
-                        'text-hospital-accent':
+                        'border-s-hospital-accent':
                             (row as Booking).status === 'in_progress' ||
                             (row as Booking).status === 'completed_electronic',
-                        'text-hospital-success':
+                        'border-s-hospital-success':
                             (row as Booking).status === 'completed',
-                        'text-hospital-danger':
+                        'border-s-hospital-danger':
                             (row as Booking).status === 'cancelled',
                     }"
                     :disabled="
