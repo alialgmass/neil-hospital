@@ -214,11 +214,12 @@ const flatOrBeds = computed<FlatOrBed[]>(() => {
 
 const totalBeds = computed(() => Object.keys(bedMap.value).length);
 
+/** Same palette as the shared Badge: scheduled = primary, prep = warning, in progress = accent, completed = success. */
 const bedBg: Record<string, string> = {
-    scheduled: '#27AE60',
-    prep: '#2980B9',
-    in_progress: '#E74C3C',
-    completed: '#1A8C5B',
+    scheduled: 'var(--p)',
+    prep: 'var(--w)',
+    in_progress: 'var(--a)',
+    completed: 'var(--s)',
     cancelled: '#95A5A6',
 };
 
@@ -724,15 +725,15 @@ const nextStatuses = computed(() => {
         { value: string; label: string; color: string }[]
     > = {
         scheduled: [
-            { value: 'prep', label: 'بدء التحضير', color: '#2980B9' },
+            { value: 'prep', label: 'بدء التحضير', color: 'var(--w)' },
             { value: 'cancelled', label: 'إلغاء', color: '#95A5A6' },
         ],
         prep: [
-            { value: 'in_progress', label: 'بدء العملية', color: '#E74C3C' },
+            { value: 'in_progress', label: 'بدء العملية', color: 'var(--a)' },
             { value: 'cancelled', label: 'إلغاء', color: '#95A5A6' },
         ],
         in_progress: [
-            { value: 'completed', label: 'اكتمال العملية ✓', color: '#1A8C5B' },
+            { value: 'completed', label: 'اكتمال العملية ✓', color: 'var(--s)' },
             { value: 'cancelled', label: 'إلغاء', color: '#95A5A6' },
         ],
     };
@@ -844,19 +845,19 @@ if (props.prefill) {
                 class="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-hospital-text-2"
             >
                 <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#27AE60]"></span
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-primary"></span
                     >مجدولة</span
                 >
                 <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#E74C3C]"></span
-                    >جارية</span
-                >
-                <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#2980B9]"></span
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-warning"></span
                     >تحضير</span
                 >
                 <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#1A8C5B]"></span
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-accent"></span
+                    >جارية</span
+                >
+                <span class="flex items-center gap-1.5"
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-success"></span
                     >مكتملة</span
                 >
                 <span class="flex items-center gap-1.5"
@@ -948,8 +949,8 @@ if (props.prefill) {
                     ? {
                           background:
                               item.surgery.dept === dept
-                                  ? (bedBg[item.surgery.status] ?? '#27AE60')
-                                  : '#E67E22',
+                                  ? (bedBg[item.surgery.status] ?? 'var(--p)')
+                                  : '#64748B',
                       }
                     : { background: '#BDC3C7', opacity: '0.75' }
             "
