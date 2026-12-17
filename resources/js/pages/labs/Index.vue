@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Head, router } from '@inertiajs/vue3';
-import { ClipboardList, Printer } from 'lucide-vue-next';
+import { CheckCircle, ClipboardList, FlaskConical, Printer, TrendingUp } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import SearchBar from '@/components/shared/SearchBar.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import { usePermissions } from '@/composables/usePermissions';
 import examinations from '@/routes/examinations';
 import { weekdayDoctorFallback } from '@/utils/weekdayDoctor';
@@ -80,22 +81,10 @@ const revenueToday   = computed(() =>
     <Head title="قسم الفحوصات" />
 
     <!-- Stats Row -->
-    <div class="mb-5 grid grid-cols-3 gap-4">
-        <div class="rounded-xl border border-teal-100 bg-teal-50 p-4">
-            <p class="text-xs font-medium text-teal-600">حجوزات الفحوصات</p>
-            <p class="text-2xl font-bold text-teal-700">{{ totalToday }}</p>
-            <p class="text-xs text-teal-500">اليوم</p>
-        </div>
-        <div class="rounded-xl border border-green-100 bg-green-50 p-4">
-            <p class="text-xs font-medium text-green-600">مكتمل</p>
-            <p class="text-2xl font-bold text-green-700">{{ completedToday }}</p>
-            <p class="text-xs text-green-500">{{ totalToday ? Math.round(completedToday / totalToday * 100) : 0 }}%</p>
-        </div>
-        <div class="rounded-xl border border-orange-100 bg-orange-50 p-4">
-            <p class="text-xs font-medium text-orange-600">إيراد الفحوصات (ج)</p>
-            <p class="text-2xl font-bold text-orange-700">{{ revenueToday.toLocaleString('en-US') }}</p>
-            <p class="text-xs text-orange-500">↑ اليوم</p>
-        </div>
+    <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="حجوزات الفحوصات اليوم" :value="totalToday" color="primary" :icon="FlaskConical" />
+        <StatCard label="مكتمل اليوم" :value="completedToday" color="success" :icon="CheckCircle" />
+        <StatCard label="إيراد الفحوصات اليوم" :value="revenueToday.toLocaleString('en-US')" unit="ج.م" color="accent" :icon="TrendingUp" />
     </div>
 
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">

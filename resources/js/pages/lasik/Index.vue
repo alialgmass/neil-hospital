@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Head, router } from '@inertiajs/vue3';
-import { ClipboardList, Package } from 'lucide-vue-next';
+import { CheckCircle, ClipboardList, Package, TrendingUp, Zap } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
@@ -333,28 +334,11 @@ const eyeLabel: Record<string, string> = {
     <Head title="قسم الليزك" />
 
     <!-- Stats Row -->
-    <div class="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="stat-card" style="border-right-color: #e07c10">
-            <p class="stat-lbl">جلسات الليزك اليوم</p>
-            <p class="stat-val">{{ totalToday }}</p>
-        </div>
-        <div class="stat-card" style="border-right-color: #1a8c5b">
-            <p class="stat-lbl">مكتملة</p>
-            <p class="stat-val">{{ completedToday }}</p>
-        </div>
-        <div class="stat-card" style="border-right-color: #0a4fa6">
-            <p class="stat-lbl">إيراد الليزك اليوم</p>
-            <p class="stat-val text-sm">
-                {{ revenue.toLocaleString('en-US') }}
-            </p>
-            <p class="stat-sub">جنيه</p>
-        </div>
-        <div class="stat-card" style="border-right-color: #00b5a4">
-            <p class="stat-lbl">مستلزمات مستخدمة</p>
-            <p class="stat-val text-sm">
-                {{ supplyTotal.toLocaleString('en-US') }}
-            </p>
-        </div>
+    <div class="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="جلسات الليزك اليوم" :value="totalToday" color="primary" :icon="Zap" />
+        <StatCard label="مكتملة اليوم" :value="completedToday" color="success" :icon="CheckCircle" />
+        <StatCard label="إيراد الليزك اليوم" :value="revenue.toLocaleString('en-US')" unit="ج.م" color="accent" :icon="TrendingUp" />
+        <StatCard label="مستلزمات مستخدمة" :value="supplyTotal.toLocaleString('en-US')" unit="ج.م" color="warning" :icon="Package" />
     </div>
 
     <!-- Beds Grid -->

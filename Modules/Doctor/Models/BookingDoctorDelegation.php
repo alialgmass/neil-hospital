@@ -2,6 +2,7 @@
 
 namespace Modules\Doctor\Models;
 
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,7 +10,9 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Enums\DelegationRole;
 use Modules\Doctor\Enums\DelegationStatus;
+use Modules\Doctor\Observers\BookingDoctorDelegationObserver;
 
+#[ObservedBy(BookingDoctorDelegationObserver::class)]
 class BookingDoctorDelegation extends Model
 {
     use HasUlids;

@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Modules\Admin\Models\ActivityLog;
 use Modules\Booking\Models\Booking;
 use Modules\Clinic\Models\ClinicSheet;
 use Modules\Clinic\Models\MedicalExamination;
@@ -46,7 +47,7 @@ class PurgeDataBeforeDateCommand extends Command
         $steps = $this->steps($date);
 
         $this->table(['البند', 'العدد'], array_map(
-            fn (string $label, array $step) => [$label, number_format($step['query']()->count())],
+            fn (string $label, array $step) => [$label, number_format(isset($step['count']) ? $step['count']() : $step['query']()->count())],
             array_keys($steps),
             $steps,
         ));
@@ -75,7 +76,7 @@ class PurgeDataBeforeDateCommand extends Command
             $this->deleteBookingMedia($date);
 
             foreach ($steps as $label => $step) {
-                $this->line($label.': '.number_format($step['query']()->delete()));
+                $this->line($label.': '.number_format(isset($step['delete']) ? $step['delete']() : $step['query']()->delete()));
             }
 
             if ($this->option('reset-doctor-debt')) {
@@ -102,7 +103,10 @@ class PurgeDataBeforeDateCommand extends Command
     /**
      * Ordered delete steps; booking-dependent rows go first, bookings last.
      *
-     * @return array<string, array{query: Closure(): Builder}>
+     * Steps on another connection (the activity log) supply count/delete
+     * closures instead of a query.
+     *
+     * @return array<string, array{query?: Closure(): Builder, count?: Closure(): int, delete?: Closure(): int}>
      */
     private function steps(string $date): array
     {
@@ -125,10 +129,30 @@ class PurgeDataBeforeDateCommand extends Command
             'الفحوصات الطبية' => ['query' => $byBooking('medical_examinations')],
             'كشوفات العيادة' => ['query' => $byBooking('clinic_sheets')],
             'خدمات الحجز' => ['query' => $byBooking('booking_services')],
-            'سجل النشاط للحجوزات' => ['query' => fn () => DB::table('activity_logs')->whereIn('record_id', $bookingIds())],
+            'سجل النشاط للحجوزات' => $this->activityLogStep($bookingIds),
             'قيود الخزينة' => ['query' => fn () => DB::table('treasury_entries')->where('date', '<', $date)],
             'القيود المحاسبية' => ['query' => fn () => DB::table('journal_entries')->where('date', '<', $date)],
             'الحجوزات' => ['query' => $bookingIds],
+        ];
+    }
+
+    /**
+     * The activity log lives on its own connection, so booking ids are
+     * fetched first and matched in chunks (SQLite bound-parameter limit).
+     *
+     * @param  Closure(): Builder  $bookingIds
+     * @return array{count: Closure(): int, delete: Closure(): int}
+     */
+    private function activityLogStep(Closure $bookingIds): array
+    {
+        $eachChunk = function (Closure $apply) use ($bookingIds): int {
+            return $bookingIds()->pluck('id')->chunk(500)
+                ->sum(fn ($ids) => $apply(ActivityLog::query()->whereIn('record_id', $ids->all())));
+        };
+
+        return [
+            'count' => fn () => $eachChunk(fn ($query) => $query->count()),
+            'delete' => fn () => $eachChunk(fn ($query) => $query->delete()),
         ];
     }
 

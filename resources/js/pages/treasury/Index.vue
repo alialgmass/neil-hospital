@@ -3,6 +3,7 @@ import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDownCircle,
     ArrowUpCircle,
+    CalendarClock,
     Edit3,
     FileText,
     PlusCircle,
@@ -13,10 +14,12 @@ import {
 import { computed, ref } from 'vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
+import { formatShortDate } from '@/lib/date';
 
 interface TreasuryEntry {
     id: string;
@@ -27,6 +30,7 @@ interface TreasuryEntry {
     reference_no?: string;
     beneficiary?: string;
     source: string;
+    source_label?: string;
     reversed_at?: string | null;
     reversal_of_id?: string | null;
     account?: { code: string; name: string };
@@ -238,13 +242,6 @@ const accountLabel = computed(() =>
         : 'الحساب المُرحَّل إليه المبلغ المصروف *',
 );
 
-const sourceLabels: Record<string, string> = {
-    manual: 'يدوي',
-    booking: 'حجز',
-    payment: 'دفعة',
-    purchase: 'مشتريات',
-};
-
 const totalIn = computed(() =>
     props.entries.data
         .filter((e) => e.type === 'in')
@@ -266,77 +263,34 @@ function printPage() {
 
     <!-- Stats Row -->
     <div class="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <div
-            class="flex items-center gap-3 rounded-xl border border-green-100 bg-green-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-green-600 text-white"
-            >
-                <Wallet class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-green-600">
-                    رصيد الخزنة الحالي
-                </p>
-                <p class="text-lg font-bold text-green-700">
-                    {{ balance.balance.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-green-500">جنيه</p>
-            </div>
-        </div>
-        <div
-            class="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white"
-            >
-                <ArrowDownCircle class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-blue-600">
-                    إجمالي الإيرادات
-                </p>
-                <p class="text-lg font-bold text-blue-700">
-                    {{ balance.total_in.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-blue-500">جنيه</p>
-            </div>
-        </div>
-        <div
-            class="flex items-center gap-3 rounded-xl border border-red-100 bg-red-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-500 text-white"
-            >
-                <ArrowUpCircle class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-red-600">إجمالي المصروفات</p>
-                <p class="text-lg font-bold text-red-700">
-                    {{ balance.total_out.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-red-500">جنيه</p>
-            </div>
-        </div>
-        <div
-            class="flex items-center gap-3 rounded-xl border border-orange-100 bg-orange-50 p-4"
-        >
-            <div
-                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-orange-500 text-white"
-            >
-                <span class="text-xs font-bold">اليوم</span>
-            </div>
-            <div>
-                <p class="text-xs font-medium text-orange-600">صافي اليوم</p>
-                <p
-                    class="text-lg font-bold"
-                    :class="todayNet >= 0 ? 'text-orange-700' : 'text-red-700'"
-                >
-                    {{ todayNet.toLocaleString('en-US') }}
-                </p>
-                <p class="text-xs text-orange-500">جنيه</p>
-            </div>
-        </div>
+        <StatCard
+            label="رصيد الخزنة الحالي"
+            :value="balance.balance.toLocaleString('en-US')"
+            unit="ج.م"
+            color="success"
+            :icon="Wallet"
+        />
+        <StatCard
+            label="إجمالي الإيرادات"
+            :value="balance.total_in.toLocaleString('en-US')"
+            unit="ج.م"
+            color="primary"
+            :icon="ArrowDownCircle"
+        />
+        <StatCard
+            label="إجمالي المصروفات"
+            :value="balance.total_out.toLocaleString('en-US')"
+            unit="ج.م"
+            color="danger"
+            :icon="ArrowUpCircle"
+        />
+        <StatCard
+            label="صافي اليوم"
+            :value="todayNet.toLocaleString('en-US')"
+            unit="ج.م"
+            :color="todayNet >= 0 ? 'warning' : 'danger'"
+            :icon="CalendarClock"
+        />
     </div>
 
     <!-- Filters + Actions -->
@@ -451,6 +405,11 @@ function printPage() {
             class="[&>div]:rounded-none [&>div]:border-none [&>div]:shadow-none"
             @page="goToPage"
         >
+            <template #cell-date="{ value }">
+                <span class="whitespace-nowrap font-mono text-xs">{{
+                    formatShortDate(value as string)
+                }}</span>
+            </template>
             <template #cell-type="{ value }">
                 <span
                     :class="
@@ -466,15 +425,15 @@ function printPage() {
                 <span
                     :class="
                         (row as TreasuryEntry).type === 'in'
-                            ? 'font-mono text-hospital-success'
-                            : 'font-mono text-hospital-danger'
+                            ? 'whitespace-nowrap font-mono text-hospital-success'
+                            : 'whitespace-nowrap font-mono text-hospital-danger'
                     "
                 >
                     {{ Number(value).toLocaleString('en-US') }} ج.م
                 </span>
             </template>
             <template #cell-source="{ value, row }">
-                {{ sourceLabels[value as string] ?? value }}
+                {{ (row as TreasuryEntry).source_label ?? value }}
                 <span
                     v-if="(row as TreasuryEntry).reversed_at"
                     class="ms-1 rounded-full bg-hospital-bg px-1.5 py-0.5 text-[10px] font-bold text-hospital-text-3"

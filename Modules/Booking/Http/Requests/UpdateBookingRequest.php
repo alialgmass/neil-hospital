@@ -12,6 +12,7 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
 use Modules\Booking\Services\BookingPriceResolver;
 use Modules\Booking\States\CompletedElectronicState;
+use Modules\Doctor\Rules\InsuranceDoctorFeeIsSet;
 use Modules\Surgery\Services\SurgeryService;
 
 class UpdateBookingRequest extends FormRequest
@@ -177,7 +178,7 @@ class UpdateBookingRequest extends FormRequest
             'service_ids' => ['nullable', 'array'],
             'service_ids.*' => ['string', 'distinct', 'exists:services,id'],
             'services' => ['nullable', 'array'],
-            'doctor_id' => ['nullable', 'exists:doctors,id'],
+            'doctor_id' => ['nullable', 'exists:doctors,id', new InsuranceDoctorFeeIsSet],
             'ins_company_id' => ['nullable', 'required_if:pay_method,insurance', 'exists:insurance_companies,id'],
             'visit_date' => ['required', 'date'],
             'visit_time' => ['nullable', 'date_format:H:i'],

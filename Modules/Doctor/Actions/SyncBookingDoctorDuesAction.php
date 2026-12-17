@@ -51,6 +51,47 @@ class SyncBookingDoctorDuesAction
             ->chunkById(200, fn ($bookings) => $bookings->each(fn (Booking $booking) => $this->execute($booking)));
     }
 
+    /**
+     * Re-align every case of a service after its fees changed: paid cash
+     * cases re-post their dues, and pending insurance/contract entitlements
+     * are re-priced. Settled cases are never touched.
+     */
+    public function resyncForService(string $serviceId): void
+    {
+        $syncEntitlement = app(SyncDoctorEntitlementAction::class);
+
+        Booking::where('service_id', $serviceId)
+            ->whereNotNull('doctor_id')
+            ->where('status', '!=', CancelledState::$name)
+            ->whereDoesntHave('doctorEntitlement', fn (Builder $query) => $query->where('status', EntitlementStatus::Settled))
+            ->chunkById(200, fn ($bookings) => $bookings->each(function (Booking $booking) use ($syncEntitlement): void {
+                if ($booking->pay_method?->isThirdParty()) {
+                    $syncEntitlement->execute($booking);
+
+                    return;
+                }
+
+                if ((float) $booking->paid_amount > 0) {
+                    $this->execute($booking);
+                }
+            }));
+    }
+
+    /**
+     * Re-price a doctor's pending insurance/contract entitlements after their
+     * fees changed. Settled ones stay as paid.
+     */
+    public function resyncPendingEntitlementsForDoctor(string $doctorId): void
+    {
+        $syncEntitlement = app(SyncDoctorEntitlementAction::class);
+
+        Booking::where('doctor_id', $doctorId)
+            ->whereIn('pay_method', [PayMethod::Insurance->value, PayMethod::Contract->value])
+            ->where('status', '!=', CancelledState::$name)
+            ->whereDoesntHave('doctorEntitlement', fn (Builder $query) => $query->where('status', EntitlementStatus::Settled))
+            ->chunkById(200, fn ($bookings) => $bookings->each(fn (Booking $booking) => $syncEntitlement->execute($booking)));
+    }
+
     public function execute(Booking $booking): void
     {
         if (DoctorEntitlement::where('booking_id', $booking->id)

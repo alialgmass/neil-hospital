@@ -33,7 +33,8 @@ class CostCenterProfitabilityTest extends TestCase
             'debit_account_id' => Account::where('code', $debitCode)->value('id'),
             'credit_account_id' => Account::where('code', $creditCode)->value('id'),
             'amount' => $amount,
-            'source' => 'manual',
+            // A doctor's sub-ledger (22xx) only moves with their dues: no manual entries there.
+            'source' => str_starts_with($creditCode, '22') ? 'doctor_shift' : 'manual',
             'cost_center' => $costCenter,
         ]);
     }

@@ -61,7 +61,7 @@ function close() {
                 <button
                     type="submit"
                     :disabled="form.processing"
-                    class="rounded-lg bg-[#7B2FA6] px-4 py-2 text-sm font-medium text-white disabled:opacity-60 hover:bg-[#6A2890]"
+                    class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-60 hover:bg-hospital-primary/90"
                 >
                     حفظ التقرير
                 </button>

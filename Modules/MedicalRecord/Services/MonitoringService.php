@@ -26,6 +26,9 @@ class MonitoringService
     ) {}
 
     /**
+     * Rows ordered so files needing attention come first: most overdue steps,
+     * then earliest admission.
+     *
      * @return list<array<string, mixed>>
      */
     public function rows(): array
@@ -45,7 +48,9 @@ class MonitoringService
                     'file_no' => $episode->file_no,
                     'patient_name' => $episode->booking?->patient_name,
                     'service_name' => $episode->booking?->service_name,
+                    'dept' => $episode->dept->value,
                     'dept_label' => $episode->dept->label(),
+                    'status' => $episode->status->value,
                     'status_label' => $episode->status->label(),
                     'admitted_at' => $episode->admitted_at?->toIso8601String(),
                     'progress' => $summary['progress'],
@@ -53,12 +58,16 @@ class MonitoringService
                     'overdue' => $this->overdue($episode, $now)->values()->all(),
                 ];
             })
+            ->sortBy([
+                fn (array $a, array $b) => count($b['overdue']) <=> count($a['overdue']),
+                fn (array $a, array $b) => strcmp((string) $a['admitted_at'], (string) $b['admitted_at']),
+            ])
             ->values()
             ->all();
     }
 
     /**
-     * @return Collection<int, array{label: string, due_at: string}>
+     * @return Collection<int, array{label: string, due_at: string, form_instance_id: string|null}>
      */
     private function overdue(Episode $episode, CarbonImmutable $now): Collection
     {
@@ -73,10 +82,14 @@ class MonitoringService
 
             return collect($form?->sections ?? [])
                 ->filter(fn (SectionDefinition $s) => $s->isInWorkflow() && $s->required && ! in_array($s->key, $signed, true))
-                ->map(function (SectionDefinition $s) use ($episode, $form) {
+                ->map(function (SectionDefinition $s) use ($episode, $form, $copies) {
                     $due = $this->workflow->schedule($episode, $s)['workflow_timestamp'];
 
-                    return ['label' => "{$form->code} — {$s->title}", 'due_at' => $due];
+                    return [
+                        'label' => "{$form->code} — {$s->title}",
+                        'due_at' => $due,
+                        'form_instance_id' => $copies->first()?->id,
+                    ];
                 })
                 ->filter(fn (array $item) => $item['due_at'] !== null && $item['due_at']->lessThan($now))
                 ->map(fn (array $item) => [...$item, 'due_at' => $item['due_at']->toIso8601String()]);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router, useForm } from '@inertiajs/vue3';
-import { CalendarPlus, Check, List, Pencil, Trash2, X } from 'lucide-vue-next';
+import { Activity, CalendarClock, CalendarPlus, Check, CheckCircle, List, Package, Pencil, Trash2, X } from 'lucide-vue-next';
 import { computed, reactive, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
@@ -9,11 +9,13 @@ import DoctorDelegationPanel from '@/components/shared/DoctorDelegationPanel.vue
 import DoctorDelegationRoleFields from '@/components/shared/DoctorDelegationRoleFields.vue';
 import Modal from '@/components/shared/Modal.vue';
 import SearchableSelect from '@/components/shared/SearchableSelect.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
 import { useSupplyRows } from '@/composables/useSupplyRows';
+import { formatShortDate } from '@/lib/date';
 import surgeryRoutes from '@/routes/surgery';
 import { delegationAmountError } from '@/utils/delegations';
 
@@ -212,11 +214,12 @@ const flatOrBeds = computed<FlatOrBed[]>(() => {
 
 const totalBeds = computed(() => Object.keys(bedMap.value).length);
 
+/** Same palette as the shared Badge: scheduled = primary, prep = warning, in progress = accent, completed = success. */
 const bedBg: Record<string, string> = {
-    scheduled: '#27AE60',
-    prep: '#2980B9',
-    in_progress: '#E74C3C',
-    completed: '#1A8C5B',
+    scheduled: 'var(--p)',
+    prep: 'var(--w)',
+    in_progress: 'var(--a)',
+    completed: 'var(--s)',
     cancelled: '#95A5A6',
 };
 
@@ -722,15 +725,15 @@ const nextStatuses = computed(() => {
         { value: string; label: string; color: string }[]
     > = {
         scheduled: [
-            { value: 'prep', label: 'بدء التحضير', color: '#2980B9' },
+            { value: 'prep', label: 'بدء التحضير', color: 'var(--w)' },
             { value: 'cancelled', label: 'إلغاء', color: '#95A5A6' },
         ],
         prep: [
-            { value: 'in_progress', label: 'بدء العملية', color: '#E74C3C' },
+            { value: 'in_progress', label: 'بدء العملية', color: 'var(--a)' },
             { value: 'cancelled', label: 'إلغاء', color: '#95A5A6' },
         ],
         in_progress: [
-            { value: 'completed', label: 'اكتمال العملية ✓', color: '#1A8C5B' },
+            { value: 'completed', label: 'اكتمال العملية ✓', color: 'var(--s)' },
             { value: 'cancelled', label: 'إلغاء', color: '#95A5A6' },
         ],
     };
@@ -842,19 +845,19 @@ if (props.prefill) {
                 class="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-hospital-text-2"
             >
                 <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#27AE60]"></span
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-primary"></span
                     >مجدولة</span
                 >
                 <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#E74C3C]"></span
-                    >جارية</span
-                >
-                <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#2980B9]"></span
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-warning"></span
                     >تحضير</span
                 >
                 <span class="flex items-center gap-1.5"
-                    ><span class="h-3 w-3 rounded-sm bg-[#1A8C5B]"></span
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-accent"></span
+                    >جارية</span
+                >
+                <span class="flex items-center gap-1.5"
+                    ><span class="h-3 w-3 rounded-sm bg-hospital-success"></span
                     >مكتملة</span
                 >
                 <span class="flex items-center gap-1.5"
@@ -925,46 +928,32 @@ if (props.prefill) {
     </div>
 
     <!-- ── Stats strip ── -->
-    <div class="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div class="stat-card border-r-[#27AE60]">
-            <p class="stat-lbl">مجدولة</p>
-            <p class="stat-val">{{ scheduledCount }}</p>
-        </div>
-        <div class="stat-card border-r-[#E74C3C]">
-            <p class="stat-lbl">جارية / تحضير</p>
-            <p class="stat-val">{{ inProgressCount }}</p>
-        </div>
-        <div class="stat-card border-r-[#1A8C5B]">
-            <p class="stat-lbl">مكتملة اليوم</p>
-            <p class="stat-val">{{ completedCount }}</p>
-        </div>
-        <div class="stat-card border-r-hospital-accent">
-            <p class="stat-lbl">تكلفة المستلزمات</p>
-            <p class="stat-val text-sm">
-                {{ supplyTotal.toLocaleString('en-US') }}
-                <span class="text-xs text-hospital-text-2">ج</span>
-            </p>
-        </div>
+    <div class="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="مجدولة" :value="scheduledCount" color="primary" :icon="CalendarClock" />
+        <StatCard label="جارية / تحضير" :value="inProgressCount" color="warning" :icon="Activity" />
+        <StatCard label="مكتملة اليوم" :value="completedCount" color="success" :icon="CheckCircle" />
+        <StatCard label="تكلفة المستلزمات" :value="supplyTotal.toLocaleString('en-US')" unit="ج.م" color="accent" :icon="Package" />
     </div>
 
     <!-- ── GRID VIEW (3 cols — matches HTML design) ── -->
     <div
         v-if="viewMode === 'grid'"
-        class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
     >
         <div
             v-for="(item, idx) in bedMap"
             :key="idx"
             class="bed-card group cursor-pointer"
+            :class="{ 'bed-card-free': !item.surgery }"
             :style="
                 item.surgery
                     ? {
                           background:
                               item.surgery.dept === dept
-                                  ? (bedBg[item.surgery.status] ?? '#27AE60')
-                                  : '#E67E22',
+                                  ? (bedBg[item.surgery.status] ?? 'var(--p)')
+                                  : '#64748B',
                       }
-                    : { background: '#BDC3C7', opacity: '0.75' }
+                    : undefined
             "
             @click="
                 item.surgery && item.surgery.dept === dept
@@ -974,7 +963,7 @@ if (props.prefill) {
         >
             <div class="bed-card-hd">
                 <div class="bed-card-hd-main">
-                    <span class="text-[13px] font-black">سرير {{ idx }}</span>
+                    <span class="shrink-0 text-[13px] font-black whitespace-nowrap">سرير {{ idx }}</span>
                     <span
                         v-if="patientFor(item.surgery)"
                         class="bed-card-service"
@@ -1044,11 +1033,10 @@ if (props.prefill) {
                 >
                     <span>التاريخ:</span
                     ><strong>{{
-                        (
+                        formatShortDate(
                             item.surgery.scheduled_at ??
-                            item.surgery.booking?.visit_date ??
-                            ''
-                        ).slice(0, 10)
+                                item.surgery.booking?.visit_date,
+                        )
                     }}</strong>
                 </p>
                 <p v-if="item.surgery.scheduled_at" class="bed-info-row">
@@ -1098,10 +1086,8 @@ if (props.prefill) {
 
             <div v-else class="bed-card-empty">
                 <div class="text-2xl">🛏️</div>
-                <p class="mt-1 text-[11px] opacity-80">غرفة فارغة</p>
-                <div class="mt-2 rounded bg-white/30 px-2 py-1 text-[10px]">
-                    + جدولة عملية
-                </div>
+                <p class="mt-1 text-[11px] text-hospital-text-3">غرفة فارغة</p>
+                <div class="bed-free-action">+ جدولة عملية</div>
             </div>
         </div>
     </div>
@@ -2422,6 +2408,30 @@ if (props.prefill) {
 .bed-card-empty {
     padding: 20px 12px;
     text-align: center;
+}
+
+/* Free bed: light outlined tile with a clear schedule action, so occupied beds stand out. */
+.bed-card.bed-card-free {
+    background: var(--sf);
+    color: var(--t);
+    border: 1px dashed var(--br);
+    box-shadow: none;
+}
+.bed-card-free .bed-card-hd {
+    background: var(--bg);
+    color: var(--t2);
+}
+.bed-card-free .bed-card-empty {
+    padding: 12px;
+}
+.bed-free-action {
+    margin-top: 8px;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--pp);
+    color: var(--p);
 }
 
 /* ── Case Overlay ── */

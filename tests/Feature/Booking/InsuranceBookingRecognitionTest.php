@@ -28,6 +28,7 @@ class InsuranceBookingRecognitionTest extends TestCase
 
         $service = Service::create(['name' => 'مياه بيضاء', 'dept' => 'clinic', 'price' => 5000, 'ins_price' => 5000]);
         $doctor = Doctor::create(['name' => 'د. عمر', 'fee_type' => 'fixed', 'fee_value' => 0]);
+        $doctor->services()->attach($service->id, ['fee' => 750]);
         $company = InsuranceCompany::create(['name' => 'شركة التأمين', 'coverage_pct' => 80]);
 
         $overrides['service_ids'] = (($overrides['service_ids'] ?? null) === 'auto') ? [$service->id] : ($overrides['service_ids'] ?? null);

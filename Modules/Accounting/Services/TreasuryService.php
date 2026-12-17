@@ -8,10 +8,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\PostManualTreasuryEntryAction;
 use Modules\Accounting\Actions\ReverseTreasuryEntryAction;
+use Modules\Accounting\Enums\Subledger;
 use Modules\Accounting\Enums\TreasuryType;
+use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Accounting\Repositories\Contracts\TreasuryRepositoryInterface;
 use Modules\Doctor\Actions\ApplyTreasuryVoucherToDoctorDuesAction;
+use Modules\Doctor\Models\Doctor;
 
 class TreasuryService
 {
@@ -43,10 +46,18 @@ class TreasuryService
      */
     public function recordManual(array $data): TreasuryEntry
     {
+        $this->assertNotAnUnlinkedDoctorAccount($data['account_id'] ?? null);
+
         return DB::transaction(function () use ($data): TreasuryEntry {
             $entry = $this->record([...$data, 'source' => 'manual']);
 
-            $this->postManualEntry->execute($entry);
+            // Every voucher has its journal entry: a row on the treasury alone
+            // would leave the treasury and the 1010 ledger apart.
+            if ($this->postManualEntry->execute($entry) === null) {
+                throw ValidationException::withMessages([
+                    'account_id' => 'لازم تختار الحساب المقابل للسند.',
+                ]);
+            }
 
             // A payment voucher on a doctor's account is taken off that doctor's dues.
             $this->applyToDoctorDues->execute($entry);
@@ -160,6 +171,29 @@ class TreasuryService
         $out = TreasuryEntry::where('type', TreasuryType::Out)->whereDate('date', today())->sum('amount');
 
         return (float) ($in - $out);
+    }
+
+    /**
+     * A voucher on a doctor sub-ledger account that no doctor is linked to
+     * (a duplicate guide account such as 2211) pays the doctor without ever
+     * reaching their dues: it must go on the doctor's own account.
+     *
+     * @throws ValidationException
+     */
+    private function assertNotAnUnlinkedDoctorAccount(?string $accountId): void
+    {
+        if ($accountId === null) {
+            return;
+        }
+
+        $doctorMasterId = Account::where('code', Subledger::Doctor->masterCode()->value)->value('id');
+        $isDoctorAccount = Account::whereKey($accountId)->where('parent_id', $doctorMasterId)->exists();
+
+        if ($isDoctorAccount && ! Doctor::where('payable_account_id', $accountId)->exists()) {
+            throw ValidationException::withMessages([
+                'account_id' => 'الحساب ده مش مربوط بأي طبيب — اختار حساب الطبيب المربوط بيه، أو اصرف من مدفوعات الأطباء.',
+            ]);
+        }
     }
 
     /**

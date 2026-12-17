@@ -1,65 +1,10 @@
 <script setup lang="ts">
 import { Link, usePage } from '@inertiajs/vue3';
-import {
-    LayoutDashboard,
-    CalendarPlus,
-    Stethoscope,
-    FlaskConical,
-    Scissors,
-    Zap,
-    Dot,
-    UserCog,
-    Wallet,
-    FileSpreadsheet,
-    FileUp,
-    Calculator,
-    BookOpen,
-    Library,
-    ShoppingCart,
-    Building2,
-    Tags,
-    BarChart3,
-    Archive,
-    Users,
-    Settings,
-    Shield,
-    TrendingUp,
-    Scale,
-    FileText,
-    ClipboardList,
-    PieChart,
-    Truck,
-    Receipt,
-    ClipboardCheck,
-    UserSquare2,
-    CalendarCheck,
-    Clock,
-    ArrowLeftRight,
-    MinusCircle,
-    UmbrellaOff,
-    Banknote,
-    ChevronDown,
-    HeartPulse,
-    BadgeDollarSign,
-    Package,
-    PhoneCall,
-} from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { findActiveNavEntry, navGroups } from '@/components/layout/navigation';
+import type { NavGroup } from '@/components/layout/navigation';
 import { usePermissions } from '@/composables/usePermissions';
-
-interface NavEntry {
-    title: string;
-    href: string;
-    icon: unknown;
-    permission?: string;
-    module?: string;
-}
-
-interface NavGroup {
-    label: string;
-    icon: unknown;
-    items: NavEntry[];
-}
 
 const page = usePage<{ permissions?: string[]; moduleStatus?: Record<string, boolean> }>();
 const moduleStatus = computed<Record<string, boolean>>(() => (page.props.moduleStatus as Record<string, boolean>) ?? {});
@@ -70,94 +15,6 @@ function moduleEnabled(module: string): boolean {
     return moduleStatus.value[module] !== false;
 }
 
-const navGroups: NavGroup[] = [
-    {
-        label: 'الرئيسية',
-        icon: LayoutDashboard,
-        items: [
-            { title: 'لوحة التحكم', href: '/dashboard', icon: LayoutDashboard, permission: 'dashboard' },
-        ],
-    },
-    {
-        label: 'الأقسام الطبية',
-        icon: HeartPulse,
-        items: [
-            { title: 'الحجز', href: '/booking', icon: CalendarPlus, permission: 'booking.view', module: 'booking' },
-            { title: 'الكول سنتر', href: '/call-center', icon: PhoneCall, permission: 'callcenter.view', module: 'booking' },
-            { title: 'العيادة', href: '/clinic', icon: Stethoscope, permission: 'clinic.view', module: 'clinic' },
-            { title: 'الفحوصات', href: '/labs', icon: FlaskConical, permission: 'labs.view', module: 'labs' },
-            { title: 'العمليات', href: '/surgery', icon: Scissors, permission: 'surgery.view', module: 'surgery' },
-            { title: 'الليزك', href: '/lasik', icon: Zap, permission: 'lasik.view', module: 'lasik' },
-            { title: 'الليزر', href: '/laser', icon: Dot, permission: 'laser.view', module: 'laser' },
-        ],
-    },
-    {
-        label: 'الأطباء',
-        icon: UserCog,
-        items: [
-            { title: 'إدارة الأطباء', href: '/doctors', icon: UserCog, permission: 'doctors.view', module: 'doctors' },
-            { title: 'مستحقات الأطباء', href: '/dr-claims', icon: Calculator, permission: 'drpayments.view', module: 'doctors' },
-            { title: 'مدفوعات الأطباء', href: '/dr-payments', icon: Wallet, permission: 'drpayments.view', module: 'doctors' },
-        ],
-    },
-    {
-        label: 'المالية',
-        icon: BadgeDollarSign,
-        items: [
-            { title: 'الخزنة', href: '/treasury', icon: Wallet, permission: 'treasury.view', module: 'accounting' },
-            { title: 'كشف حركة الخزنة', href: '/treasury/statement', icon: FileText, permission: 'treasury.view', module: 'accounting' },
-            { title: 'قيود اليومية', href: '/journal', icon: BookOpen, permission: 'journal.view', module: 'accounting' },
-            { title: 'الدليل المحاسبي', href: '/accounts', icon: Library, permission: 'journal.view', module: 'accounting' },
-            { title: 'ميزان المراجعة', href: '/ledger/trial-balance', icon: Scale, permission: 'reports.financial', module: 'accounting' },
-            { title: 'قائمة الدخل', href: '/ledger/income-statement', icon: TrendingUp, permission: 'reports.financial', module: 'accounting' },
-            { title: 'كشف الحساب', href: '/ledger/account-statement', icon: FileText, permission: 'reports.financial', module: 'accounting' },
-            { title: 'مراكز التكلفة', href: '/cost-centers', icon: PieChart, permission: 'journal.view', module: 'accounting' },
-        ],
-    },
-    {
-        label: 'المخزن والخدمات',
-        icon: Package,
-        items: [
-            { title: 'الخدمات والأسعار', href: '/services', icon: Tags, permission: 'services.view', module: 'inventory' },
-            { title: 'المخزن', href: '/inventory', icon: ShoppingCart, permission: 'inventory.view', module: 'inventory' },
-            { title: 'الموردون', href: '/suppliers', icon: Truck, permission: 'inventory.view', module: 'inventory' },
-            { title: 'فواتير الشراء', href: '/purchases', icon: Receipt, permission: 'inventory.view', module: 'inventory' },
-            { title: 'فواتير البيع', href: '/inventory?tab=sales', icon: Receipt, permission: 'inventory.view', module: 'inventory' },
-            { title: 'أذون الصرف', href: '/stock-issue', icon: ClipboardList, permission: 'inventory.view', module: 'inventory' },
-            { title: 'بنود المستلزمات', href: '/supply-bundles', icon: ClipboardList, permission: 'inventory.view', module: 'inventory' },
-            { title: 'تسوية الجرد', href: '/stock-take', icon: ClipboardCheck, permission: 'stocktake.view', module: 'inventory' },
-            { title: 'شركات التأمين', href: '/insurance', icon: Building2, permission: 'insurance.view', module: 'inventory' },
-            { title: 'تحصيل مطالبات التعاقد', href: '/insurance/collection', icon: Receipt, permission: 'insurance.view', module: 'inventory' },
-        ],
-    },
-    {
-        label: 'الموارد البشرية',
-        icon: Users,
-        items: [
-            { title: 'الموظفون', href: '/employees', icon: UserSquare2, permission: 'hr.view', module: 'hr' },
-            { title: 'الحضور والانصراف', href: '/attendance', icon: CalendarCheck, permission: 'hr.view', module: 'hr' },
-            { title: 'الورديات', href: '/shifts', icon: Clock, permission: 'hr.view', module: 'hr' },
-            { title: 'تسليم الوردية', href: '/shift-handovers', icon: ArrowLeftRight, permission: 'hr.view', module: 'hr' },
-            { title: 'الإجازات', href: '/leaves', icon: UmbrellaOff, permission: 'hr.view', module: 'hr' },
-            { title: 'خصومات الموظفين', href: '/employee-deductions', icon: MinusCircle, permission: 'hr.manage', module: 'hr' },
-            { title: 'الرواتب', href: '/payroll', icon: Banknote, permission: 'hr.manage', module: 'hr' },
-        ],
-    },
-    {
-        label: 'الإدارة',
-        icon: Settings,
-        items: [
-            { title: 'التقارير', href: '/reports', icon: BarChart3, permission: 'reports.financial', module: 'reports' },
-            { title: 'الأرشيف الطبي', href: '/archive', icon: Archive, permission: 'archive.view', module: 'reports' },
-            { title: 'متابعة الملفات الطبية', href: '/medical-record/monitoring', icon: ClipboardList, permission: 'medical_record.manage' },
-            { title: 'تصدير الوحدات', href: '/module-exports', icon: FileSpreadsheet, permission: 'users.manage' },
-            { title: 'استيراد الوحدات', href: '/module-imports', icon: FileUp, permission: 'users.manage' },
-            { title: 'المستخدمون', href: '/users', icon: Users, permission: 'users.manage' },
-            { title: 'الأدوار والصلاحيات', href: '/roles', icon: Shield, permission: 'users.manage' },
-            { title: 'الإعدادات', href: '/settings', icon: Settings, permission: 'settings.manage' },
-        ],
-    },
-];
 
 const visibleGroups = computed(() =>
     navGroups
@@ -170,69 +27,116 @@ const visibleGroups = computed(() =>
         .filter((group) => group.items.length > 0),
 );
 
-const currentPath = computed(() => page.url);
+const activeEntry = computed(() => findActiveNavEntry(page.url));
 
 function isActive(href: string): boolean {
-    if (href === '/dashboard') {
-        return currentPath.value === '/dashboard';
+    return activeEntry.value?.href === href;
+}
+
+const openGroupsStorageKey = 'sidebar.openGroups';
+
+function groupLabelOf(href: string | undefined): string | undefined {
+    return navGroups.find((group) => group.items.some((item) => item.href === href))?.label;
+}
+
+function readStoredOpenGroups(): string[] {
+    try {
+        const stored = JSON.parse(localStorage.getItem(openGroupsStorageKey) ?? '[]');
+
+        return Array.isArray(stored) ? stored.filter((label): label is string => typeof label === 'string') : [];
+    } catch {
+        return [];
     }
-
-    return currentPath.value.startsWith(href);
 }
 
-function groupHasActive(group: NavGroup): boolean {
-    return group.items.some((item) => isActive(item.href));
+/** Groups the person opened stay open; the group holding the current page always opens. */
+const openGroups = ref<Set<string>>(new Set());
+
+function openActiveGroup(): void {
+    const label = groupLabelOf(activeEntry.value?.href);
+
+    if (label) {
+        openGroups.value.add(label);
+    }
 }
 
-// Collapsible state — open all groups by default
-const openGroups = ref<Set<string>>(new Set(
-    navGroups.map((g) => g.label)
-));
+openActiveGroup();
 
-
-function toggleGroup(label: string) {
+function toggleGroup(label: string): void {
     if (openGroups.value.has(label)) {
         openGroups.value.delete(label);
     } else {
         openGroups.value.add(label);
     }
+
+    localStorage.setItem(openGroupsStorageKey, JSON.stringify([...openGroups.value]));
 }
 
-function isOpen(label: string): boolean {
-    return openGroups.value.has(label);
+function isOpen(group: NavGroup): boolean {
+    return group.flat === true || openGroups.value.has(group.label);
 }
+
+const navElement = useTemplateRef<HTMLElement>('navElement');
+
+/** Bring the current page's entry into view when it sits outside the visible part of the menu. */
+async function revealActiveLink(): Promise<void> {
+    await nextTick();
+    const nav = navElement.value;
+    const activeLink = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+
+    if (!nav || !activeLink) {
+        return;
+    }
+
+    const isHidden = activeLink.offsetTop < nav.scrollTop
+        || activeLink.offsetTop + activeLink.offsetHeight > nav.scrollTop + nav.clientHeight;
+
+    if (isHidden) {
+        nav.scrollTop = activeLink.offsetTop - nav.clientHeight / 2;
+    }
+}
+
+onMounted(() => {
+    readStoredOpenGroups().forEach((label) => openGroups.value.add(label));
+    revealActiveLink();
+});
+watch(() => activeEntry.value?.href, () => {
+    openActiveGroup();
+    revealActiveLink();
+});
 </script>
 
 <template>
-    <nav class="nav flex flex-col py-3 overflow-y-auto flex-1 select-none" dir="rtl">
+    <nav ref="navElement" class="nav relative flex flex-col py-3 overflow-y-auto flex-1 select-none" dir="rtl">
         <template v-for="group in visibleGroups" :key="group.label">
             <!-- Group Header -->
             <button
-                class="group-header flex w-full items-center gap-2.5 px-4 py-2.5 mt-2 text-right transition-all duration-200 hover:text-white"
-                :class="groupHasActive(group) ? 'text-white/80' : 'text-white/40'"
+                v-if="!group.flat"
+                class="group-header mx-2 mt-4 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-right text-[11.5px] font-semibold text-white/50 transition-colors duration-200 first:mt-1 hover:text-white/80"
+                :aria-expanded="isOpen(group)"
                 @click="toggleGroup(group.label)"
             >
-                <component :is="group.icon" class="h-4 w-4 shrink-0 transition-colors" />
-                <span class="flex-1 text-[11px] font-bold uppercase tracking-[1px]">{{ group.label }}</span>
+                <span>{{ group.label }}</span>
                 <ChevronDown
-                    class="h-3.5 w-3.5 shrink-0 transition-transform duration-300"
-                    :class="isOpen(group.label) ? 'rotate-0' : 'rotate-180 opacity-40'"
+                    class="h-3 w-3 shrink-0 transition-transform duration-200"
+                    :class="isOpen(group) ? 'rotate-0' : 'rotate-90'"
                 />
             </button>
 
             <!-- Items -->
             <div
-                v-if="isOpen(group.label)"
+                v-if="isOpen(group)"
                 class="flex flex-col gap-0.5 mt-1"
             >
                 <Link
                     v-for="item in group.items"
                     :key="item.href"
                     :href="item.href"
+                    :aria-current="isActive(item.href) ? 'page' : undefined"
                     class="nav-item relative mx-2 mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-all duration-200"
                     :class="isActive(item.href)
                         ? 'bg-white/15 font-bold text-white shadow-sm'
-                        : 'text-white/60 hover:bg-white/10 hover:text-white'"
+                        : 'text-white/75 hover:bg-white/10 hover:text-white'"
                 >
                     <!-- Active accent bar -->
                     <div
@@ -243,7 +147,7 @@ function isOpen(label: string): boolean {
                     <component
                         :is="item.icon"
                         class="h-[17px] w-[17px] shrink-0 transition-colors"
-                        :class="isActive(item.href) ? 'text-hospital-accent' : 'opacity-50'"
+                        :class="isActive(item.href) ? 'text-hospital-accent' : 'opacity-70'"
                     />
                     <span class="truncate">{{ item.title }}</span>
                 </Link>
@@ -260,6 +164,7 @@ function isOpen(label: string): boolean {
 
 <style scoped>
 .nav {
+    mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 28px), transparent 100%);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
 }

@@ -10,6 +10,7 @@ use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\AccountNature;
 use Modules\Accounting\Enums\JournalSource;
+use Modules\Accounting\Enums\Subledger;
 use Modules\Accounting\Exceptions\AccountingException;
 use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
@@ -81,6 +82,7 @@ class JournalService
         if ($source !== JournalSource::REVERSAL && empty($data['reversal_of_id'])) {
             $this->guardInventoryRelief($debit, $credit);
             $this->guardInsuranceDoctorFees($debit, $source);
+            $this->guardDoctorPayables($debit, $credit, $source);
         }
 
         // Not journal columns: they only shape the entry's treasury row.
@@ -243,6 +245,27 @@ class JournalService
      *
      * @throws AccountingException
      */
+    /**
+     * A doctor's payable account moves only with their dues and payouts
+     * (bookings, doctor payments, treasury vouchers): a hand-written journal
+     * entry there changes the ledger without the doctor-claims screen ever
+     * seeing it.
+     *
+     * @throws AccountingException
+     */
+    private function guardDoctorPayables(Account $debit, Account $credit, ?JournalSource $source): void
+    {
+        if ($source !== JournalSource::MANUAL) {
+            return;
+        }
+
+        $doctorMasterId = Account::where('code', Subledger::Doctor->masterCode()->value)->value('id');
+
+        if ($doctorMasterId !== null && in_array($doctorMasterId, [$debit->parent_id, $credit->parent_id], true)) {
+            throw new AccountingException('لا يمكن عمل قيد يدوي على حساب طبيب — الصرف للطبيب من شاشة مدفوعات الأطباء أو سند خزنة على حسابه.');
+        }
+    }
+
     private function guardInsuranceDoctorFees(Account $debit, ?JournalSource $source): void
     {
         if ($debit->code === AccountCode::INSURANCE_DOCTOR_FEES->value && $source !== JournalSource::INSURANCE_DOCTOR_PAYMENT) {

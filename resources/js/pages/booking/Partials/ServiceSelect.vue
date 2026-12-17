@@ -233,19 +233,23 @@ function onServiceKeydown(event: KeyboardEvent) {
 }
 
 .bk-title {
-    display: inline-block;
-    border-radius: 6px;
-    padding: 4px 14px;
-    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 13px;
     font-weight: 700;
-    color: #fff;
-    margin-bottom: 12px;
-    letter-spacing: 0.3px;
+    color: var(--color-hospital-primary-dark, #072e63);
 }
 
-.bk-title-teal {
-    background: #00b5a4;
+.bk-title::before {
+    content: '';
+    width: 4px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--color-hospital-accent, #00b5a4);
 }
+
 
 .bk-grid-2 {
     display: grid;

@@ -7,7 +7,10 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Enums\JournalSource;
+use Modules\Accounting\Enums\Subledger;
+use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
+use Modules\Accounting\Services\JournalService;
 use Modules\Booking\Actions\ResyncBookingAccountingAction;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
@@ -38,6 +41,7 @@ class ResyncBookingAccountingCommand extends Command
     public function handle(
         ResyncBookingAccountingAction $resync,
         SyncBookingDoctorDuesAction $syncDoctorDues,
+        JournalService $journalService,
     ): int {
         $isDryRun = (bool) $this->option('dry-run');
         $drifts = [];
@@ -73,6 +77,9 @@ class ResyncBookingAccountingCommand extends Command
         $this->info(($isDryRun ? 'سيتم تعديل ' : 'تم تعديل ').count($drifts).' حجز.');
 
         $this->reportPaidBookingsOffTheirNetDue();
+
+        $failures += $this->undoDoubleReversals($isDryRun, $journalService);
+        $failures += $this->reverseDuesOfCancelledBookings($isDryRun, $journalService);
 
         if ($failures > 0) {
             $this->error("فشل {$failures} حجز — راجع اللوج.");
@@ -145,6 +152,129 @@ class ResyncBookingAccountingCommand extends Command
         }
 
         return round((float) $entries->whereNull('reversed_at')->sum('amount'), 2);
+    }
+
+    /**
+     * Cancelling a booking used to reverse its earlier reversals too (an
+     * edited booking's "عكس نصيب الطبيب"), which put the old dues back on the
+     * doctor's account. Each such reversal-of-a-reversal is undone here when
+     * it sits on a doctor's payable account; any other one (revenue, till)
+     * is only listed for review, since undoing it moves the treasury.
+     *
+     * @return int The number of entries that failed to reverse.
+     */
+    private function undoDoubleReversals(bool $isDryRun, JournalService $journalService): int
+    {
+        $doctorMasterId = Account::where('code', Subledger::Doctor->masterCode()->value)->value('id');
+
+        $entries = JournalEntry::query()
+            ->where('reference', 'like', 'REV-%')
+            ->whereNull('reversed_at')
+            ->whereIn('reversal_of_id', JournalEntry::whereNotNull('reversal_of_id')->select('id'))
+            ->when($this->option('file'), fn (Builder $query, string $fileNo) => $query->where('reference', 'REV-'.$fileNo))
+            ->get();
+
+        if ($entries->isEmpty()) {
+            return 0;
+        }
+
+        $doctorAccountIds = Account::where('parent_id', $doctorMasterId)->pluck('id')->all();
+        [$doctorDues, $others] = $entries->partition(fn (JournalEntry $entry) => in_array($entry->debit_account_id, $doctorAccountIds, true)
+            || in_array($entry->credit_account_id, $doctorAccountIds, true));
+
+        $rows = fn ($group) => $group->map(fn (JournalEntry $entry) => [$entry->reference, $entry->date->toDateString(), (string) $entry->amount, $entry->description])->all();
+
+        if ($doctorDues->isNotEmpty()) {
+            $this->warn(($isDryRun ? 'سيتم عكس ' : 'تم عكس ').$doctorDues->count().' قيد أعاد أتعاب طبيب على حجز ملغي (عكس العكس):');
+            $this->table(['المرجع', 'التاريخ', 'المبلغ', 'البيان'], $rows($doctorDues));
+        }
+
+        if ($others->isNotEmpty()) {
+            $this->warn('قيود إيراد/خزنة اتعكس عكسها عند إلغاء حجز — للمراجعة اليدوية (لم يتم تعديلها):');
+            $this->table(['المرجع', 'التاريخ', 'المبلغ', 'البيان'], $rows($others));
+        }
+
+        if ($isDryRun) {
+            return 0;
+        }
+
+        $failures = 0;
+
+        foreach ($doctorDues as $entry) {
+            try {
+                $journalService->reverse(
+                    entry: $entry,
+                    reversalSource: JournalSource::REVERSAL,
+                    reference: $entry->reference,
+                    description: "تصحيح: عكس قيد أعاد أتعاب طبيب على حجز ملغي — {$entry->reference}",
+                    date: today()->toDateString(),
+                );
+            } catch (Throwable $e) {
+                $failures++;
+                Log::warning("bookings:resync-accounting: double reversal {$entry->id} failed — {$e->getMessage()}");
+            }
+        }
+
+        return $failures;
+    }
+
+    /**
+     * Cancelled bookings whose doctor dues are still live (cancelled from a
+     * path that did not reverse them): the dues are reversed. Revenue still
+     * live on a cancelled booking is only listed — reversing it refunds the
+     * till, which needs a person to confirm the money was given back.
+     *
+     * @return int The number of entries that failed to reverse.
+     */
+    private function reverseDuesOfCancelledBookings(bool $isDryRun, JournalService $journalService): int
+    {
+        $cancelledFileNos = Booking::query()
+            ->where('status', CancelledState::$name)
+            ->when($this->option('file'), fn (Builder $query, string $fileNo) => $query->where('file_no', $fileNo))
+            ->pluck('file_no');
+
+        $live = JournalEntry::query()
+            ->whereIn('reference', $cancelledFileNos)
+            ->whereIn('source', [JournalSource::BOOKING->value, JournalSource::AUTO_BOOKING->value, JournalSource::DOCTOR_SHIFT->value])
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->get();
+
+        [$dues, $revenue] = $live->partition(fn (JournalEntry $entry) => $entry->source === JournalSource::DOCTOR_SHIFT);
+        $rows = fn ($group) => $group->map(fn (JournalEntry $entry) => [$entry->reference, $entry->date->toDateString(), (string) $entry->amount, $entry->description])->all();
+
+        if ($dues->isNotEmpty()) {
+            $this->warn(($isDryRun ? 'سيتم عكس ' : 'تم عكس ').$dues->count().' قيد أتعاب طبيب على حجوزات ملغية:');
+            $this->table(['ملف', 'التاريخ', 'المبلغ', 'البيان'], $rows($dues));
+        }
+
+        if ($revenue->isNotEmpty()) {
+            $this->warn('إيراد لسه قائم على حجوزات ملغية — للمراجعة اليدوية (لم يتم تعديله):');
+            $this->table(['ملف', 'التاريخ', 'المبلغ', 'البيان'], $rows($revenue));
+        }
+
+        if ($isDryRun) {
+            return 0;
+        }
+
+        $failures = 0;
+
+        foreach ($dues as $entry) {
+            try {
+                $journalService->reverse(
+                    entry: $entry,
+                    reversalSource: JournalSource::REVERSAL,
+                    reference: 'REV-'.$entry->reference,
+                    description: "عكس أتعاب طبيب — حجز ملغي: {$entry->reference}",
+                    date: today()->toDateString(),
+                );
+            } catch (Throwable $e) {
+                $failures++;
+                Log::warning("bookings:resync-accounting: cancelled dues {$entry->id} failed — {$e->getMessage()}");
+            }
+        }
+
+        return $failures;
     }
 
     /**

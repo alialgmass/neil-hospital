@@ -10,20 +10,27 @@ import {
     X,
     CreditCard,
     PhoneCall,
+    MoreHorizontal,
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
-import DateFilter from '@/components/shared/DateFilter.vue';
 import ExportBar from '@/components/shared/ExportBar.vue';
 import Modal from '@/components/shared/Modal.vue';
 import StatCard from '@/components/shared/StatCard.vue';
 import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
     NO_PERMISSION_TITLE,
     usePermissions,
 } from '@/composables/usePermissions';
-import { formatDate } from '@/lib/date';
+import { formatShortDate } from '@/lib/date';
 import BookingForm from './Partials/BookingForm.vue';
 
 interface Booking {
@@ -278,7 +285,7 @@ function isInsuranceBooking(booking: Booking): boolean {
 }
 
 const allColumns = [
-    { key: 'file_no', label: 'رقم الملف', sortable: true },
+    { key: 'file_no', label: 'رقم الملف', sortable: true, class: 'whitespace-nowrap' },
     { key: 'patient_name', label: 'المريض', sortable: true },
     { key: 'dept', label: 'القسم' },
     { key: 'service', label: 'الخدمة' },
@@ -341,13 +348,16 @@ const currentDeptLabel = computed(() =>
         : 'كل الحجوزات',
 );
 
-function applyFilter(from: string, to: string) {
-    dateFrom.value = from;
-    dateTo.value = to;
-    applySearch();
-}
+const hasActiveFilters = computed(() =>
+    Boolean(
+        search.value || selectedStatus.value || dateFrom.value || dateTo.value,
+    ),
+);
 
-function clearDateFilter() {
+/** Resets search, status and dates; the department tab is kept. */
+function clearFilters() {
+    search.value = '';
+    selectedStatus.value = '';
     dateFrom.value = '';
     dateTo.value = '';
     applySearch();
@@ -517,7 +527,7 @@ const isDeleteModalOpen = computed({
 
     <!-- Stats row -->
     <div
-        class="stats-row mb-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
+        class="stats-row mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
     >
         <StatCard
             v-for="stat in statCards"
@@ -525,13 +535,7 @@ const isDeleteModalOpen = computed({
             :label="stat.label"
             :value="stat.value"
             :color="stat.color"
-        >
-            <template #icon>
-                <div class="opacity-20">
-                    <component :is="stat.icon" class="h-4 w-4" />
-                </div>
-            </template>
-        </StatCard>
+        />
     </div>
 
     <!-- Dept Tabs (Standardized to the reference HTML tabs look) -->
@@ -568,63 +572,78 @@ const isDeleteModalOpen = computed({
         </button>
     </div>
 
-    <!-- Toolbar: filters on left, action on right -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-            <!-- Status Filter -->
-            <div
-                class="flex items-center gap-2 rounded-[7px] border border-hospital-border bg-white px-2 py-1"
-            >
-                <span
-                    class="text-[10px] font-bold text-hospital-text-3 uppercase"
-                    >الحالة:</span
-                >
-                <select
-                    v-model="selectedStatus"
-                    class="bg-transparent text-[12px] font-bold text-hospital-text focus:outline-none"
-                    @change="applySearch"
-                >
-                    <option value="">كل الحالات</option>
-                    <option
-                        v-for="opt in visibleStatusOptions"
-                        :key="opt.value"
-                        :value="opt.value"
-                    >
-                        {{ opt.label }}
-                    </option>
-                </select>
-            </div>
-
-            <DateFilter
-                :from="dateFrom"
-                :to="dateTo"
-                @apply="applyFilter"
-                @clear="clearDateFilter"
+    <!-- Filter bar: every filter applies as soon as it changes -->
+    <div
+        class="mb-4 flex flex-wrap items-center gap-2 rounded-[var(--rl)] border border-hospital-border bg-hospital-surface p-2 [box-shadow:var(--sh)]"
+    >
+        <label
+            class="flex h-9 min-w-[260px] flex-1 items-center gap-2 rounded-lg border border-hospital-border bg-hospital-bg px-3 focus-within:border-hospital-primary"
+        >
+            <Search class="h-4 w-4 shrink-0 text-hospital-text-3" />
+            <input
+                v-model="search"
+                type="search"
+                placeholder="بحث باسم المريض أو رقم الملف..."
+                class="h-full flex-1 bg-transparent text-[13px] text-hospital-text placeholder-hospital-text-3 focus:outline-none"
+                @keyup.enter="applySearch"
             />
+        </label>
 
-            <!-- Search Bar -->
-            <div
-                class="search-bar flex min-w-[240px] items-center gap-[7px] rounded-[7px] border border-hospital-border bg-white px-[11px]"
+        <select
+            v-model="selectedStatus"
+            aria-label="الحالة"
+            class="h-9 rounded-lg border border-hospital-border bg-hospital-bg px-3 text-[13px] text-hospital-text focus:border-hospital-primary focus:outline-none"
+        >
+            <option value="">الحجوزات النشطة</option>
+            <option
+                v-for="opt in visibleStatusOptions"
+                :key="opt.value"
+                :value="opt.value"
             >
-                <Search class="h-[14px] w-[14px] text-hospital-text-3" />
-                <input
-                    v-model="search"
-                    type="text"
-                    placeholder="بحث باسم المريض أو رقم الملف..."
-                    class="flex-1 bg-transparent px-1 py-[7px] text-[12px] text-hospital-text placeholder-hospital-text-3 focus:outline-none"
-                    @keyup.enter="applySearch"
-                />
-            </div>
+                {{ opt.label }}
+            </option>
+        </select>
+
+        <div
+            class="flex h-9 items-center gap-1.5 rounded-lg border border-hospital-border bg-hospital-bg px-2 text-[13px] text-hospital-text-2"
+        >
+            <span class="text-xs font-semibold text-hospital-text-3">من</span>
+            <input
+                v-model="dateFrom"
+                type="date"
+                aria-label="من تاريخ"
+                class="bg-transparent text-[13px] text-hospital-text focus:outline-none"
+                @change="applySearch"
+            />
+            <span class="text-xs font-semibold text-hospital-text-3">إلى</span>
+            <input
+                v-model="dateTo"
+                type="date"
+                aria-label="إلى تاريخ"
+                :min="dateFrom || undefined"
+                class="bg-transparent text-[13px] text-hospital-text focus:outline-none"
+                @change="applySearch"
+            />
         </div>
 
         <button
+            v-if="hasActiveFilters"
             type="button"
-            class="btn btn-p flex items-center gap-1.5 rounded-[7px] bg-hospital-primary px-[13px] py-[7px] text-[12px] font-bold text-white shadow-sm transition-all hover:bg-hospital-primary-light active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100"
+            class="flex h-9 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-hospital-text-2 hover:bg-hospital-bg hover:text-hospital-danger"
+            @click="clearFilters"
+        >
+            <X class="h-3.5 w-3.5" />
+            مسح الفلاتر
+        </button>
+
+        <button
+            type="button"
+            class="ms-auto flex h-9 items-center gap-1.5 rounded-lg bg-hospital-primary px-4 text-[13px] font-bold text-white shadow-sm transition-colors hover:bg-hospital-primary-light disabled:cursor-not-allowed disabled:opacity-50"
             :disabled="!canCreate"
             :title="canCreate ? undefined : NO_PERMISSION_TITLE"
             @click="openCreate()"
         >
-            <CalendarPlus class="h-3.5 w-3.5" />
+            <CalendarPlus class="h-4 w-4" />
             <span>حجز جديد</span>
         </button>
     </div>
@@ -724,13 +743,9 @@ const isDeleteModalOpen = computed({
             @page="goToPage"
         >
             <template #cell-visit_date="{ value }">
-                {{
-                    formatDate(value as string, {
-                        month: '2-digit',
-                        day: '2-digit',
-                        year: 'numeric',
-                    })
-                }}
+                <span class="whitespace-nowrap font-mono text-xs">{{
+                    formatShortDate(value as string)
+                }}</span>
             </template>
             <template #cell-dept="{ value }">
                 {{ deptLabels[value as string] ?? value }}
@@ -749,7 +764,7 @@ const isDeleteModalOpen = computed({
                 {{ (row as Booking).doctor?.name ?? '—' }}
             </template>
             <template #cell-price="{ value }">
-                {{ Number(value).toLocaleString('en-US') }} ج.م
+                <span class="whitespace-nowrap">{{ Number(value).toLocaleString('en-US') }} ج.م</span>
             </template>
             <template #cell-insurance="{ row }">
                 <span
@@ -778,19 +793,18 @@ const isDeleteModalOpen = computed({
             <template #cell-status="{ row }">
                 <select
                     :value="(row as Booking).status"
-                    class="rounded border border-hospital-border bg-white px-2 py-1 text-[11px] font-bold focus:ring-1 focus:ring-hospital-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+                    class="rounded border border-s-4 border-hospital-border bg-white px-2 py-1 text-[11px] font-bold text-hospital-text focus:ring-1 focus:ring-hospital-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
                     :class="{
-                        'text-hospital-text-3':
+                        'border-s-hospital-warning':
                             (row as Booking).status === 'waiting',
-                        'text-hospital-primary':
+                        'border-s-hospital-primary':
                             (row as Booking).status === 'confirmed',
-                        'text-hospital-warning':
-                            (row as Booking).status === 'in_progress',
-                        'text-hospital-success':
-                            (row as Booking).status === 'completed',
-                        'text-hospital-accent':
+                        'border-s-hospital-accent':
+                            (row as Booking).status === 'in_progress' ||
                             (row as Booking).status === 'completed_electronic',
-                        'text-hospital-danger':
+                        'border-s-hospital-success':
+                            (row as Booking).status === 'completed',
+                        'border-s-hospital-danger':
                             (row as Booking).status === 'cancelled',
                     }"
                     :disabled="
@@ -837,22 +851,6 @@ const isDeleteModalOpen = computed({
                     </button>
                     <button
                         type="button"
-                        title="طباعة إيصال"
-                        class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-primary-pale hover:text-hospital-primary"
-                        @click="printReceipt((row as Booking).id)"
-                    >
-                        <Printer class="h-4 w-4" />
-                    </button>
-                    <button
-                        type="button"
-                        title="طباعة باركود"
-                        class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-accent-pale hover:text-hospital-accent"
-                        @click="printBarcode((row as Booking).id)"
-                    >
-                        <Barcode class="h-4 w-4" />
-                    </button>
-                    <button
-                        type="button"
                         :title="
                             canEdit &&
                             ((row as Booking).status !== 'completed' ||
@@ -870,22 +868,48 @@ const isDeleteModalOpen = computed({
                     >
                         <Edit3 class="h-4 w-4" />
                     </button>
-                    <button
-                        type="button"
-                        :title="canDelete ? 'حذف' : NO_PERMISSION_TITLE"
-                        :disabled="!canDelete"
-                        class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-danger-pale hover:text-hospital-danger disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                        @click="confirmDelete(row as Booking)"
-                    >
-                        <Trash2 class="h-4 w-4" />
-                    </button>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger :as-child="true">
+                            <button
+                                type="button"
+                                title="المزيد"
+                                aria-label="المزيد"
+                                class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-bg hover:text-hospital-text"
+                            >
+                                <MoreHorizontal class="h-4 w-4" />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" class="w-44">
+                            <DropdownMenuItem
+                                @click="printReceipt((row as Booking).id)"
+                            >
+                                <Printer />
+                                طباعة إيصال
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                @click="printBarcode((row as Booking).id)"
+                            >
+                                <Barcode />
+                                طباعة باركود
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                                variant="destructive"
+                                :disabled="!canDelete"
+                                @click="confirmDelete(row as Booking)"
+                            >
+                                <Trash2 />
+                                {{ canDelete ? 'حذف' : NO_PERMISSION_TITLE }}
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </template>
         </DataTable>
     </div>
 
     <!-- Create Modal -->
-    <Modal v-model="showCreateModal" size="xl">
+    <Modal v-model="showCreateModal" size="xl" flush>
         <template #header="{ close }">
             <div
                 class="flex items-center justify-between rounded-t-2xl px-6 py-4"
@@ -935,7 +959,7 @@ const isDeleteModalOpen = computed({
     </Modal>
 
     <!-- Edit Modal -->
-    <Modal v-model="isEditModalOpen" size="xl" @close="editBooking = null">
+    <Modal v-model="isEditModalOpen" size="xl" flush @close="editBooking = null">
         <template #header="{ close }">
             <div
                 class="flex items-center justify-between rounded-t-2xl px-6 py-4"

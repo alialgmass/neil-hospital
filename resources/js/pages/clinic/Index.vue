@@ -4,6 +4,7 @@ import { FileText, Stethoscope, CheckCircle, TrendingUp } from 'lucide-vue-next'
 import { computed, ref } from 'vue';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import booking from '@/routes/booking';
 import { weekdayDoctorFallback } from '@/utils/weekdayDoctor';
 
@@ -69,34 +70,16 @@ function goToPage(page: number) {
     <Head title="العيادة" />
 
     <!-- Stats Row -->
-    <div class="mb-5 grid grid-cols-3 gap-4">
-        <div class="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
-            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white">
-                <Stethoscope class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-blue-600">حجوزات العيادة اليوم</p>
-                <p class="text-2xl font-bold text-blue-700">{{ totalToday }}</p>
-            </div>
-        </div>
-        <div class="flex items-center gap-3 rounded-xl border border-green-100 bg-green-50 p-4">
-            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-green-600 text-white">
-                <CheckCircle class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-green-600">مكتمل</p>
-                <p class="text-2xl font-bold text-green-700">{{ completedToday }}</p>
-            </div>
-        </div>
-        <div class="flex items-center gap-3 rounded-xl border border-teal-100 bg-teal-50 p-4">
-            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-600 text-white">
-                <TrendingUp class="h-5 w-5" />
-            </div>
-            <div>
-                <p class="text-xs font-medium text-teal-600">إيراد العيادة (ج)</p>
-                <p class="text-2xl font-bold text-teal-700">{{ revenueToday.toLocaleString('en-US') }}</p>
-            </div>
-        </div>
+    <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="حجوزات العيادة اليوم" :value="totalToday" color="primary" :icon="Stethoscope" />
+        <StatCard label="مكتمل اليوم" :value="completedToday" color="success" :icon="CheckCircle" />
+        <StatCard
+            label="إيراد العيادة اليوم"
+            :value="revenueToday.toLocaleString('en-US')"
+            unit="ج.م"
+            color="accent"
+            :icon="TrendingUp"
+        />
     </div>
 
     <!-- Header with date filter -->

@@ -7,6 +7,7 @@ use Modules\Accounting\Actions\AutoPostInsuranceDoctorCashPaymentAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
+use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Enums\DelegationStatus;
@@ -16,6 +17,7 @@ use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Services\DoctorClaimsService;
+use Modules\Doctor\Services\DoctorShareLookup;
 
 /**
  * Keeps a booking's doctor entitlement (مستحق الطبيب) — and its matching
@@ -159,8 +161,15 @@ class SyncDoctorEntitlementAction
         }
 
         $default = Service::whereKey($booking->service_id)->value('default_dr_fee');
+        $fee = $default !== null ? (float) $default : null;
 
-        return $default !== null ? (float) $default : null;
+        // Insurance cases with no fee set for the doctor or the service take
+        // the center's default insurance fee rather than nothing.
+        if (($fee === null || $fee <= 0) && $booking->pay_method === PayMethod::Insurance) {
+            return DoctorShareLookup::insuranceDefaultFee() ?? $fee;
+        }
+
+        return $fee;
     }
 
     private function clearPending(?DoctorEntitlement $existing): void

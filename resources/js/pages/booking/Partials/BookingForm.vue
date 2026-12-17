@@ -439,7 +439,9 @@ function submit() {
 </script>
 
 <template>
-    <form @submit.prevent="submit">
+    <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
+        <!-- Fields scroll on their own so the footer below always stays in view. -->
+        <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div>
                 <PatientFields
@@ -457,6 +459,72 @@ function submit() {
                     :errors="form.errors"
                     @update:model-value="(v) => Object.assign(form, v)"
                 />
+
+                <StatusSelector v-model="form.status" />
+
+                <div class="bk-section">
+                    <span class="bk-title bk-title-blue">ملاحظات</span>
+                    <textarea
+                        v-model="form.visit_note"
+                        rows="3"
+                        placeholder="أي ملاحظات إضافية على الحجز..."
+                        class="bk-input resize-none"
+                    />
+                </div>
+            </div>
+
+            <div>
+                <DepartmentSelector
+                    v-model="form.dept"
+                    :error="form.errors.dept"
+                />
+
+                <div v-if="showEyeSide" class="bk-section">
+                    <span class="bk-title bk-title-green">{{
+                        deptExtraTitle
+                    }}</span>
+                    <div class="bk-grid-2">
+                        <div
+                            :class="
+                                showBeds && orRooms.length ? 'col-span-2' : ''
+                            "
+                        >
+                            <EyeSideSelector
+                                v-model="form.eye_side"
+                                :error="form.errors.eye_side"
+                            />
+                        </div>
+                        <div
+                            v-if="showBeds"
+                            :class="orRooms.length ? 'col-span-2' : ''"
+                        >
+                            <BedPicker
+                                v-model="form.bed_id"
+                                :or-rooms="orRooms"
+                                :dept="form.dept"
+                                :current-surgery-id="
+                                    (props.booking?.surgery_id as string) ??
+                                    undefined
+                                "
+                                :error="form.errors.bed_id"
+                            />
+                        </div>
+                        <template v-if="showAnalysis">
+                            <AnalysisFields
+                                :model-value="{
+                                    analysis_type: form.analysis_type,
+                                    analysis_notes: form.analysis_notes,
+                                }"
+                                @update:model-value="
+                                    (v) => {
+                                        form.analysis_type = v.analysis_type;
+                                        form.analysis_notes = v.analysis_notes;
+                                    }
+                                "
+                            />
+                        </template>
+                    </div>
+                </div>
 
                 <ServiceSelect
                     :model-value="{
@@ -557,62 +625,6 @@ function submit() {
                     :is-insurance="isInsurance"
                     :net-amount="netAmount"
                 />
-            </div>
-
-            <div>
-                <DepartmentSelector
-                    v-model="form.dept"
-                    :error="form.errors.dept"
-                />
-
-                <div v-if="showEyeSide" class="bk-section">
-                    <span class="bk-title bk-title-green">{{
-                        deptExtraTitle
-                    }}</span>
-                    <div class="bk-grid-2">
-                        <div
-                            :class="
-                                showBeds && orRooms.length ? 'col-span-2' : ''
-                            "
-                        >
-                            <EyeSideSelector
-                                v-model="form.eye_side"
-                                :error="form.errors.eye_side"
-                            />
-                        </div>
-                        <div
-                            v-if="showBeds"
-                            :class="orRooms.length ? 'col-span-2' : ''"
-                        >
-                            <BedPicker
-                                v-model="form.bed_id"
-                                :or-rooms="orRooms"
-                                :dept="form.dept"
-                                :current-surgery-id="
-                                    (props.booking?.surgery_id as string) ??
-                                    undefined
-                                "
-                                :error="form.errors.bed_id"
-                            />
-                        </div>
-                        <template v-if="showAnalysis">
-                            <AnalysisFields
-                                :model-value="{
-                                    analysis_type: form.analysis_type,
-                                    analysis_notes: form.analysis_notes,
-                                }"
-                                @update:model-value="
-                                    (v) => {
-                                        form.analysis_type = v.analysis_type;
-                                        form.analysis_notes = v.analysis_notes;
-                                    }
-                                "
-                            />
-                        </template>
-                    </div>
-                </div>
-
-                <StatusSelector v-model="form.status" />
 
                 <BookingSummary
                     :patient-name="form.patient_name"
@@ -625,16 +637,8 @@ function submit() {
                     :show-amount="canViewPrices"
                 />
 
-                <div class="bk-section">
-                    <span class="bk-title bk-title-blue">ملاحظات</span>
-                    <textarea
-                        v-model="form.visit_note"
-                        rows="3"
-                        placeholder="أي ملاحظات إضافية على الحجز..."
-                        class="bk-input resize-none"
-                    />
-                </div>
             </div>
+        </div>
         </div>
 
         <FormFooter
@@ -656,31 +660,21 @@ function submit() {
 }
 
 .bk-title {
-    display: inline-block;
-    border-radius: 6px;
-    padding: 3px 12px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin-bottom: 14px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--color-hospital-primary-dark, #072e63);
 }
 
-.bk-title-blue {
-    background: #0a4fa6;
-}
-.bk-title-teal {
-    background: #00b5a4;
-}
-.bk-title-purple {
-    background: #7b2fa6;
-}
-.bk-title-orange {
-    background: #e07c10;
-}
-.bk-title-green {
-    background: #1a8c5b;
+.bk-title::before {
+    content: '';
+    width: 4px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--color-hospital-accent, #00b5a4);
 }
 
 .bk-grid-2 {

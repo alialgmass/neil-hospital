@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Head, router, useForm } from '@inertiajs/vue3';
-import { CalendarPlus, ClipboardList } from 'lucide-vue-next';
+import { CalendarPlus, CheckCircle, ClipboardList, Sparkles, TrendingUp } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
+import StatCard from '@/components/shared/StatCard.vue';
 import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
 
 interface Surgery {
@@ -85,12 +86,6 @@ const totalToday = computed(() => props.surgeries.total);
 const completedToday = computed(
     () => props.surgeries.data.filter((s) => s.status === 'completed').length,
 );
-const completedPct = computed(() =>
-    totalToday.value
-        ? Math.round((completedToday.value / totalToday.value) * 100)
-        : 0,
-);
-
 const eyeLabel: Record<string, string> = {
     OD: 'عين يمنى',
     OS: 'عين يسرى',
@@ -176,22 +171,10 @@ const laserProcedures = [
     <Head title="قسم الليزر" />
 
     <!-- ── Stats row ── -->
-    <div class="mb-4 grid grid-cols-3 gap-3">
-        <div class="stat-card border-r-[#1A8C5B]">
-            <p class="stat-lbl">جلسات الليزر اليوم</p>
-            <p class="stat-val">{{ totalToday }}</p>
-            <p class="stat-sub">اليوم</p>
-        </div>
-        <div class="stat-card border-r-hospital-accent">
-            <p class="stat-lbl">مكتمل</p>
-            <p class="stat-val">{{ completedToday }}</p>
-            <p class="stat-sub">{{ completedPct }}%</p>
-        </div>
-        <div class="stat-card border-r-[#E07C10]">
-            <p class="stat-lbl">إيراد الليزر (ج)</p>
-            <p class="stat-val">—</p>
-            <p class="stat-sub">اليوم</p>
-        </div>
+    <div class="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="جلسات الليزر اليوم" :value="totalToday" color="primary" :icon="Sparkles" />
+        <StatCard label="مكتمل اليوم" :value="completedToday" color="success" :icon="CheckCircle" />
+        <StatCard label="إيراد الليزر اليوم" value="—" unit="ج.م" color="accent" :icon="TrendingUp" />
     </div>
 
     <!-- ── Main card ── -->
@@ -205,7 +188,7 @@ const laserProcedures = [
             <div class="flex items-center gap-2">
                 <select
                     v-model="statusFilter"
-                    class="rounded-lg border border-hospital-border bg-white px-2 py-1.5 text-xs text-hospital-text focus:border-[#1A8C5B] focus:outline-none"
+                    class="rounded-lg border border-hospital-border bg-hospital-bg px-3 py-2 text-sm text-hospital-text focus:border-hospital-primary focus:outline-none"
                     @change="applyFilters"
                 >
                     <option value="">جميع الحالات</option>
@@ -215,12 +198,12 @@ const laserProcedures = [
                     <option value="cancelled">ملغاة</option>
                 </select>
                 <button
-                    class="flex items-center gap-1.5 rounded-lg bg-[#1A8C5B] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#167a4e] disabled:cursor-not-allowed disabled:opacity-50"
+                    class="flex items-center gap-1.5 rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-hospital-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                     @click="canWrite && (showSchedule = true)"
                     :disabled="!canWrite"
                     :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                 >
-                    <CalendarPlus class="h-3.5 w-3.5" />
+                    <CalendarPlus class="h-4 w-4" />
                     جدولة ليزر
                 </button>
             </div>
@@ -235,6 +218,16 @@ const laserProcedures = [
             empty-text="لا توجد جلسات ليزر مسجلة"
             @page="goToPage"
         >
+            <template #empty>
+                <button
+                    v-if="canWrite"
+                    class="mt-1 flex items-center gap-1.5 rounded-lg border border-hospital-primary px-3 py-1.5 text-xs font-medium text-hospital-primary transition-colors hover:bg-hospital-primary-pale"
+                    @click="showSchedule = true"
+                >
+                    <CalendarPlus class="h-3.5 w-3.5" />
+                    جدولة أول جلسة
+                </button>
+            </template>
             <template #cell-scheduled_at="{ value }">
                 {{
                     value
@@ -379,7 +372,7 @@ const laserProcedures = [
                 <button
                     type="submit"
                     :disabled="scheduleForm.processing || !canWrite"
-                    class="rounded-lg bg-[#1A8C5B] px-4 py-2 text-sm font-medium text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                    class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white hover:bg-hospital-primary/90 disabled:opacity-60 disabled:cursor-not-allowed"
                     :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                 >
                     جدولة
@@ -430,7 +423,7 @@ const laserProcedures = [
                 <button
                     type="submit"
                     :disabled="reportForm.processing || !canWrite"
-                    class="rounded-lg bg-[#1A8C5B] px-4 py-2 text-sm font-medium text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                    class="rounded-lg bg-hospital-primary px-4 py-2 text-sm font-medium text-white hover:bg-hospital-primary/90 disabled:opacity-60 disabled:cursor-not-allowed"
                     :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                 >
                     حفظ

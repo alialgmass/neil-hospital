@@ -4,7 +4,9 @@ namespace Modules\Accounting\Providers;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
+use Modules\Accounting\Console\Commands\AuditDoctorAccountsCommand;
 use Modules\Accounting\Console\Commands\FixInsuranceReceivablesCommand;
+use Modules\Accounting\Console\Commands\MergeDoctorAccountCommand;
 use Modules\Accounting\Console\Commands\PostMissingItemSalesCommand;
 use Modules\Accounting\Console\Commands\PostMonthlyDepreciationCommand;
 use Modules\Accounting\Console\Commands\PostOpeningBalancesCommand;
@@ -29,7 +31,9 @@ class AccountingServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             $this->commands([
+                AuditDoctorAccountsCommand::class,
                 FixInsuranceReceivablesCommand::class,
+                MergeDoctorAccountCommand::class,
                 PostMissingItemSalesCommand::class,
                 PostMonthlyDepreciationCommand::class,
                 PostOpeningBalancesCommand::class,
@@ -42,6 +46,7 @@ class AccountingServiceProvider extends ServiceProvider
             $schedule = $this->app->make(Schedule::class);
             $schedule->command(PostMonthlyDepreciationCommand::class)->monthlyOn(1, '01:00');
             $schedule->command(VerifyGuideConformanceCommand::class)->dailyAt('02:00')->withoutOverlapping();
+            $schedule->command(AuditDoctorAccountsCommand::class, ['--alert'])->dailyAt('02:30')->withoutOverlapping();
         });
     }
 }
