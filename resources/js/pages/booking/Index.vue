@@ -770,11 +770,11 @@ const isDeleteModalOpen = computed({
                     :value="(row as Booking).status"
                     class="rounded border border-hospital-border bg-white px-2 py-1 text-[11px] font-bold focus:ring-1 focus:ring-hospital-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
                     :class="{
-                        'text-hospital-warning':
+                        'text-hospital-text-3':
                             (row as Booking).status === 'waiting',
                         'text-hospital-primary':
                             (row as Booking).status === 'confirmed',
-                        'text-hospital-accent':
+                        'text-hospital-warning':
                             (row as Booking).status === 'in_progress',
                         'text-hospital-success':
                             (row as Booking).status === 'completed',
