@@ -245,7 +245,6 @@ function isOwnDept(surgery: Surgery): boolean {
     padding: 14px;
     display: grid;
     grid-template-columns: repeat(1, 1fr);
-    align-items: start;
     gap: 12px;
 }
 @media (min-width: 640px)  { .beds-grid { grid-template-columns: repeat(2, 1fr); } }

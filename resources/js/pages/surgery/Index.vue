@@ -937,7 +937,7 @@ if (props.prefill) {
     <!-- ── GRID VIEW (3 cols — matches HTML design) ── -->
     <div
         v-if="viewMode === 'grid'"
-        class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
     >
         <div
             v-for="(item, idx) in bedMap"
@@ -962,7 +962,7 @@ if (props.prefill) {
         >
             <div class="bed-card-hd">
                 <div class="bed-card-hd-main">
-                    <span class="shrink-0 text-[13px] font-black whitespace-nowrap">سرير {{ idx }}</span>
+                    <span class="text-[13px] font-black">سرير {{ idx }}</span>
                     <span
                         v-if="patientFor(item.surgery)"
                         class="bed-card-service"
