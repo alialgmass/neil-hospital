@@ -10,6 +10,7 @@ import {
     X,
     CreditCard,
     PhoneCall,
+    MoreHorizontal,
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
@@ -19,6 +20,13 @@ import DateFilter from '@/components/shared/DateFilter.vue';
 import ExportBar from '@/components/shared/ExportBar.vue';
 import Modal from '@/components/shared/Modal.vue';
 import StatCard from '@/components/shared/StatCard.vue';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
     NO_PERMISSION_TITLE,
     usePermissions,
@@ -826,22 +834,6 @@ const isDeleteModalOpen = computed({
                     </button>
                     <button
                         type="button"
-                        title="طباعة إيصال"
-                        class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-primary-pale hover:text-hospital-primary"
-                        @click="printReceipt((row as Booking).id)"
-                    >
-                        <Printer class="h-4 w-4" />
-                    </button>
-                    <button
-                        type="button"
-                        title="طباعة باركود"
-                        class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-accent-pale hover:text-hospital-accent"
-                        @click="printBarcode((row as Booking).id)"
-                    >
-                        <Barcode class="h-4 w-4" />
-                    </button>
-                    <button
-                        type="button"
                         :title="
                             canEdit &&
                             ((row as Booking).status !== 'completed' ||
@@ -859,15 +851,41 @@ const isDeleteModalOpen = computed({
                     >
                         <Edit3 class="h-4 w-4" />
                     </button>
-                    <button
-                        type="button"
-                        :title="canDelete ? 'حذف' : NO_PERMISSION_TITLE"
-                        :disabled="!canDelete"
-                        class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-danger-pale hover:text-hospital-danger disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                        @click="confirmDelete(row as Booking)"
-                    >
-                        <Trash2 class="h-4 w-4" />
-                    </button>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger :as-child="true">
+                            <button
+                                type="button"
+                                title="المزيد"
+                                aria-label="المزيد"
+                                class="rounded p-1.5 text-hospital-text-3 transition-colors hover:bg-hospital-bg hover:text-hospital-text"
+                            >
+                                <MoreHorizontal class="h-4 w-4" />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" class="w-44">
+                            <DropdownMenuItem
+                                @click="printReceipt((row as Booking).id)"
+                            >
+                                <Printer />
+                                طباعة إيصال
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                @click="printBarcode((row as Booking).id)"
+                            >
+                                <Barcode />
+                                طباعة باركود
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                                variant="destructive"
+                                :disabled="!canDelete"
+                                @click="confirmDelete(row as Booking)"
+                            >
+                                <Trash2 />
+                                {{ canDelete ? 'حذف' : NO_PERMISSION_TITLE }}
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </template>
         </DataTable>
