@@ -80,7 +80,7 @@ return Array.from({ length: total }, (_, i) => i + 1);
                         v-for="col in columns"
                         :key="col.key"
                         :class="[
-                            'px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-hospital-text-2 select-none',
+                            'px-4 py-3 text-right text-xs font-semibold whitespace-nowrap uppercase tracking-wide text-hospital-text-2 select-none',
                             col.headerClass,
                             col.sortable ? 'cursor-pointer hover:text-hospital-primary' : '',
                         ]"

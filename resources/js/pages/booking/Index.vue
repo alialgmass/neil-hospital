@@ -278,7 +278,7 @@ function isInsuranceBooking(booking: Booking): boolean {
 }
 
 const allColumns = [
-    { key: 'file_no', label: 'رقم الملف', sortable: true },
+    { key: 'file_no', label: 'رقم الملف', sortable: true, class: 'whitespace-nowrap' },
     { key: 'patient_name', label: 'المريض', sortable: true },
     { key: 'dept', label: 'القسم' },
     { key: 'service', label: 'الخدمة' },
