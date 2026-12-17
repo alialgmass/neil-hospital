@@ -44,12 +44,11 @@ const emit = defineEmits<{
 const { can } = usePermissions();
 const canWrite = computed(() => can(`${props.dept}.write`));
 
-/** Same palette as the shared Badge and the surgery bed board. */
 const statusColor: Record<string, string> = {
-    scheduled: 'var(--p)',
-    prep: 'var(--w)',
-    in_progress: 'var(--a)',
-    completed: 'var(--s)',
+    scheduled: '#7B2FA6',
+    prep: '#2980B9',
+    in_progress: '#E74C3C',
+    completed: '#1A8C5B',
     cancelled: '#95A5A6',
 };
 
@@ -95,12 +94,12 @@ function isOwnDept(surgery: Surgery): boolean {
                 </h2>
                 <p class="beds-sub">اضغط على السرير لعرض بيانات الحالة</p>
                 <div class="beds-legend">
-                    <span class="legend-item"><span class="legend-dot" style="background:var(--p)" />مجدولة</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:var(--w)" />تحضير</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:var(--a)" />جارية</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:var(--s)" />مكتملة</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#7B2FA6" />مجدولة</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#2980B9" />تحضير</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#E74C3C" />جارية</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#1A8C5B" />مكتملة</span>
                     <span class="legend-item"><span class="legend-dot" style="background:#BDC3C7" />فارغة</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:#64748B" />قسم آخر</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#E67E22" />قسم آخر</span>
                 </div>
             </div>
             <button class="schedule-btn" :disabled="!canWrite" :title="canWrite ? undefined : NO_PERMISSION_TITLE" @click="emit('scheduleNew')">
@@ -116,7 +115,7 @@ function isOwnDept(surgery: Surgery): boolean {
                 class="bed-card"
                 :style="
                     item.surgery
-                        ? { background: isOwnDept(item.surgery) ? (statusColor[item.surgery.status] ?? 'var(--p)') : '#64748B' }
+                        ? { background: isOwnDept(item.surgery) ? (statusColor[item.surgery.status] ?? '#7B2FA6') : '#E67E22' }
                         : { background: '#BDC3C7', opacity: '0.75' }
                 "
                 @click="item.surgery && isOwnDept(item.surgery) ? emit('openCase', item.surgery) : canWrite && emit('scheduleNew')"
