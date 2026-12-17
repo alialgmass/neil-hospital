@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import {
     User,
     Phone,
@@ -146,7 +146,13 @@ const tabs = computed(() => [
         ? [{ key: 'medical_record', label: 'الملف الطبي' }]
         : []),
 ]);
-const activeTab = ref<string>('visits');
+// Links such as the medical-record monitoring page open a tab directly with ?tab=.
+const requestedTab = new URLSearchParams(usePage().url.split('?')[1] ?? '').get('tab');
+const activeTab = ref<string>(
+    requestedTab === 'medical_record' && props.medical_record
+        ? 'medical_record'
+        : 'visits',
+);
 
 // ── Transfer to Operation (Surgery/Lasik/Laser) ──
 const showTransferModal = ref(false);
