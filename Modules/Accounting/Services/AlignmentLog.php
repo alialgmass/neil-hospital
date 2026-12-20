@@ -56,6 +56,27 @@ class AlignmentLog
         ]);
     }
 
+    /** Delete a row, keeping all of it in the log so revert() puts it back. */
+    public function delete(string $batch, string $table, string $id): void
+    {
+        $row = DB::table($table)->where('id', $id)->first();
+
+        if ($row === null) {
+            return;
+        }
+
+        DB::table(self::TABLE)->insert([
+            'batch' => $batch,
+            'table_name' => $table,
+            'record_id' => $id,
+            'old_value' => json_encode($row, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'operation' => 'delete',
+            'created_at' => now(),
+        ]);
+
+        DB::table($table)->where('id', $id)->delete();
+    }
+
     /** Record a row some other component already inserted, so revert() deletes it. */
     public function recordInsert(string $batch, string $table, string $id): void
     {
@@ -95,6 +116,12 @@ class AlignmentLog
         foreach ($entries as $entry) {
             if ($entry->operation === 'insert') {
                 DB::table($entry->table_name)->where('id', $entry->record_id)->delete();
+
+                continue;
+            }
+
+            if ($entry->operation === 'delete') {
+                DB::table($entry->table_name)->insert(json_decode($entry->old_value, true, flags: JSON_THROW_ON_ERROR));
 
                 continue;
             }

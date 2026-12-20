@@ -124,11 +124,29 @@ class ServicePricingTest extends TestCase
         $this->assertSame(1500.0, $this->pricing->priceFor($service->id, 'OU', null, true));
     }
 
-    public function test_insurance_both_eyes_falls_back_to_double_insurance_one_eye_price(): void
+    /** An insurance price is never doubled: the first price set covers both eyes. */
+    public function test_insurance_both_eyes_takes_the_first_price_set_without_doubling(): void
+    {
+        $prices = [
+            'ins_both_eyes_price' => 1500, 'ins_one_eye_price' => 800, 'ins_price' => 900,
+            'both_eyes_price' => 1800, 'one_eye_price' => 1000, 'price' => 700,
+        ];
+        $service = $this->service($prices);
+
+        foreach ($prices as $column => $expected) {
+            $this->assertSame((float) $expected, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OU), $column);
+
+            $service->update([$column => 0]);
+        }
+
+        $this->assertSame(0.0, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OU));
+    }
+
+    public function test_insurance_both_eyes_skips_prices_that_are_not_set(): void
     {
         $service = $this->service(['ins_one_eye_price' => 800, 'ins_both_eyes_price' => null]);
 
-        $this->assertSame(1600.0, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OU));
+        $this->assertSame(800.0, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OU));
     }
 
     public function test_insurance_falls_back_to_general_insurance_price(): void
@@ -136,7 +154,7 @@ class ServicePricingTest extends TestCase
         $service = $this->service(['ins_price' => 900]);
 
         $this->assertSame(900.0, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OD));
-        $this->assertSame(1800.0, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OU));
+        $this->assertSame(900.0, $this->pricing->resolveInsuranceEyePrice($service, EyeSide::OU));
     }
 
     public function test_insurance_falls_back_to_cash_eye_prices_when_no_insurance_price_configured(): void

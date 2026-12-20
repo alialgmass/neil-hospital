@@ -188,7 +188,7 @@ class StoreStockFlowsTest extends TestCase
         $this->post(route('store.items.adjust', $line), ['kind' => 'shortage', 'qty' => 50])->assertSessionHasErrors('qty');
 
         $this->assertEquals(7, (float) $line->fresh()->quantity);
-        $this->assertEquals(-20, $this->balance($this->accountId('4220')));
+        $this->assertEquals(-20 + 10, $this->balance($this->accountId('5010')), 'surplus 20 lowers cost, shortage 10 raises it');
         $this->assertEquals(20, $this->balance($this->accountId('1051')));
         $this->assertSame(3, StockMovement::count());
     }

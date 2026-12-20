@@ -83,15 +83,45 @@ class BookingPriceResolverTest extends TestCase
         $this->assertEquals(700, (float) Booking::firstOrFail()->price);
     }
 
-    public function test_a_price_list_price_is_doubled_for_both_eyes(): void
+    public function test_a_price_list_price_is_not_doubled_for_both_eyes(): void
     {
         $this->priceList(700);
 
         $this->actingAs($this->userWith(['booking.create']))->post('/booking', $this->payload([
-            'eye_side' => 'OU', 'pay_method' => 'insurance', 'ins_company_id' => $this->company->id, 'ins_amount' => 1260,
+            'eye_side' => 'OU', 'pay_method' => 'insurance', 'ins_company_id' => $this->company->id, 'ins_amount' => 630,
         ]))->assertSessionHasNoErrors();
 
-        $this->assertEquals(1400, (float) Booking::firstOrFail()->price);
+        $this->assertEquals(700, (float) Booking::firstOrFail()->price);
+    }
+
+    public function test_labs_insurance_lines_are_not_doubled_for_both_eyes(): void
+    {
+        $this->priceList(700);
+        $other = Service::create(['name' => 'تحليل', 'dept' => 'labs', 'price' => 100, 'ins_price' => 150]);
+
+        $this->actingAs($this->userWith(['booking.create']))->post('/booking', $this->payload([
+            'dept' => 'labs', 'eye_side' => 'OU', 'service_ids' => [$this->service->id, $other->id],
+            'pay_method' => 'insurance', 'ins_company_id' => $this->company->id, 'ins_amount' => 0,
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertEquals(850, (float) Booking::firstOrFail()->price);
+    }
+
+    public function test_paying_an_unpriced_insurance_booking_takes_the_price_list_price(): void
+    {
+        $this->priceList(700);
+        $user = $this->userWith(['booking.create', 'booking.pay']);
+        $this->actingAs($user)->post('/booking', $this->payload([
+            'eye_side' => 'OU', 'pay_method' => 'insurance', 'ins_company_id' => $this->company->id,
+        ]))->assertSessionHasNoErrors();
+        $booking = Booking::firstOrFail();
+        Booking::whereKey($booking->id)->update(['price' => 0]);
+
+        $this->actingAs($user)->patch("/booking/{$booking->id}/pay", ['paid_amount' => 100, 'pay_method' => 'insurance'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertEquals(700, (float) $booking->fresh()->price);
+        $this->assertSame(PayStatus::Partial, $booking->fresh()->pay_status);
     }
 
     public function test_a_service_off_the_price_list_keeps_its_insurance_price(): void

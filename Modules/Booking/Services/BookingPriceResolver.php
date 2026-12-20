@@ -16,8 +16,8 @@ use Modules\Insurance\Models\PriceList;
  *
  * - Each service is priced from the catalog (`ServicePricingService`): the
  *   cash eye price, the insurance eye price, or — for an insurance company
- *   with an active price list that lists the service — the list's price
- *   (doubled for both eyes).
+ *   with an active price list that lists the service — the list's price as it
+ *   stands, for one eye or both (an insurance price is never doubled).
  * - A price typed by a user with `booking.edit_prices` is kept as typed.
  * - Editing a booking without touching what drives its price (service, eye,
  *   payer, company) keeps its stored price: an edit to the phone number never
@@ -48,6 +48,21 @@ class BookingPriceResolver
             ?? ($current !== null ? (float) $current->price : null);
 
         return ['price' => $price, 'services' => $lines];
+    }
+
+    /**
+     * The catalog price of one service for a payer: the insurer's price list
+     * first, then the service's own insurance / cash eye price. Null when
+     * there is no service or it has no price.
+     */
+    public function catalogPriceFor(?string $serviceId, ?string $eyeSide, ?string $payMethod, ?string $insCompanyId): ?float
+    {
+        return $this->singleServicePrice([
+            'service_id' => $serviceId,
+            'eye_side' => $eyeSide,
+            'pay_method' => $payMethod,
+            'ins_company_id' => $insCompanyId,
+        ]);
     }
 
     /**
@@ -141,7 +156,7 @@ class BookingPriceResolver
         $listPrice = $priceList?->items->firstWhere('service_id', $service->id)?->price;
 
         if ($listPrice !== null) {
-            return round((float) $listPrice * ($eye === EyeSide::OU ? 2 : 1), 2);
+            return round((float) $listPrice, 2);
         }
 
         return $isInsurance

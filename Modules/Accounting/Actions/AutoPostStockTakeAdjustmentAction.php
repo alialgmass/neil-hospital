@@ -22,7 +22,7 @@ class AutoPostStockTakeAdjustmentAction
      * Post a physical-count adjustment, valued at each item's unit cost
      * (guide appendix §2 — عجز / زيادة الجرد):
      *   shortage (physical < book): Dr 5010 cost of supplies (عجز جرد) / Cr 1051
-     *   surplus  (physical > book): Dr 1051 / Cr 4220 miscellaneous revenue
+     *   surplus  (physical > book): Dr 1051 / Cr the item's consumption cost account
      *
      * @param  array<int, array{item_id: string, item_name: string, variance: float, unit_cost: float, category: ?ItemCategory}>  $variances
      */
@@ -54,7 +54,7 @@ class AutoPostStockTakeAdjustmentAction
                     : $inventoryId,
                 'credit_account_id' => $isShortage
                     ? $inventoryId
-                    : $this->accountResolver->id(AccountCode::MISC_REVENUE),
+                    : $this->accountResolver->id(AccountCode::consumptionCostCode(null, $line['category'])),
                 'amount' => $amount,
                 'source' => JournalSource::SUPPLIES_USED,
                 'reference' => $permit->permit_no,

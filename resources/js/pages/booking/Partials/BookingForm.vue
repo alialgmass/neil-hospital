@@ -321,15 +321,15 @@ function recalcPrice() {
 }
 
 // Mirrors BookingPriceResolver: the insurance price-list price when the
-// company's list carries the service (doubled for both eyes), otherwise the
-// service's cash / insurance eye price.
+// company's list carries the service (as it stands, for one eye or both),
+// otherwise the service's cash / insurance eye price.
 function servicePrice(service: Service): number {
     const listPrice = activePriceList.value?.items.find(
         (i) => i.service_id === service.id,
     )?.price;
 
     if (listPrice != null) {
-        return Number(listPrice) * (form.eye_side === 'OU' ? 2 : 1);
+        return Number(listPrice);
     }
 
     return eyeSidePrice(service);
@@ -359,26 +359,28 @@ function cashEyeSidePrice(service: Service): number {
     return oneEye ?? 0;
 }
 
-// Mirrors ServicePricingService::resolveInsuranceEyePrice().
+// Mirrors ServicePricingService::resolveInsuranceEyePrice(): without a
+// both-eyes price the one-eye price covers both eyes, never doubled.
 function insuranceEyeSidePrice(service: Service): number {
+    if (form.eye_side === 'OU') {
+        const firstSetPrice = [
+            service.ins_both_eyes_price,
+            service.ins_one_eye_price,
+            service.ins_price,
+            service.both_eyes_price,
+            service.one_eye_price,
+            service.price,
+        ].find((price) => Number(price) > 0);
+
+        return Number(firstSetPrice ?? 0);
+    }
+
     const legacy =
         Number(service.ins_price) > 0 ? Number(service.ins_price) : null;
     const oneEye =
         service.ins_one_eye_price != null
             ? Number(service.ins_one_eye_price)
             : legacy;
-    const bothEyes =
-        service.ins_both_eyes_price != null
-            ? Number(service.ins_both_eyes_price)
-            : null;
-
-    if (oneEye == null && bothEyes == null) {
-        return cashEyeSidePrice(service);
-    }
-
-    if (form.eye_side === 'OU') {
-        return bothEyes ?? (oneEye as number) * 2;
-    }
 
     return oneEye ?? cashEyeSidePrice(service);
 }

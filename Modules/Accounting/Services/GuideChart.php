@@ -110,7 +110,6 @@ class GuideChart
         '4150' => ['إيرادات تأمين — ليزر',                   'revenues',    'credit', '4100'],
         '4200' => ['إيرادات أخرى',                           'revenues',    'credit', null],
         '4210' => ['إيرادات بيع مستلزمات للمرضى',            'revenues',    'credit', '4200'],
-        '4220' => ['إيرادات متنوعة',                         'revenues',    'credit', '4200'],
         '4250' => ['أرباح بيع أصول ثابتة',                   'revenues',    'credit', '4200'],
         '4900' => ['تخفيضات الإيراد (مجمع)',                 'revenues',    'debit',  null],
         '4910' => ['خصومات ممنوحة للمرضى',                   'revenues',    'debit',  '4900'],
@@ -265,6 +264,9 @@ class GuideChart
      * - 5115 contra-expense: consumables charged to the doctor are revenue
      *   in 4070 (guide §1.4 / §2.7, the approved model).
      * - 4125 / 2035: reserved codes left over from earlier charts.
+     * - 4220 miscellaneous revenue: a stock-count surplus lowers the item's
+     *   cost account instead. Migration 2026_12_20_070000 deletes the account
+     *   with the surpluses posted to it by mistake.
      *
      * @var array<string, string|null>
      */
@@ -272,6 +274,7 @@ class GuideChart
         '4065' => '4030',
         '4080' => '4210',
         '5115' => '4070',
+        '4220' => null,
         '4125' => null,
         '2035' => null,
     ];

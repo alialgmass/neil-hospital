@@ -115,7 +115,9 @@ class SyncBookingDoctorDuesAction
             return;
         }
 
-        $date = today()->toDateString();
+        // On the visit date, like the dues PayBookingController posts, so a
+        // period's doctor statement shows the case's corrected dues.
+        $date = $booking->visit_date?->toDateString() ?? today()->toDateString();
 
         foreach ($liveEntries as $entry) {
             $this->journalService->reverse(

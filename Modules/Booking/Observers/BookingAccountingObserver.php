@@ -27,7 +27,7 @@ class BookingAccountingObserver
     /** Booking fields the posted revenue and doctor dues are built from. */
     public const ACCOUNTING_FIELDS = [
         'price', 'discount', 'ins_amount', 'paid_amount', 'pay_method',
-        'doctor_id', 'service_id', 'dept', 'status',
+        'doctor_id', 'service_id', 'dept', 'status', 'eye_side', 'visit_date',
     ];
 
     public function updated(Booking $booking): void

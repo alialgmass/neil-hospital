@@ -592,7 +592,7 @@ function fmt(n: number) {
                                 type="number"
                                 min="0"
                                 step="0.01"
-                                placeholder="ضعف سعر العين الواحدة"
+                                placeholder="نفس سعر العين الواحدة"
                                 class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm text-hospital-text focus:border-hospital-primary focus:outline-none focus:ring-2 focus:ring-hospital-primary/20"
                             />
                             <p v-if="form.errors.ins_both_eyes_price" class="mt-1 text-xs text-hospital-danger">{{ form.errors.ins_both_eyes_price }}</p>

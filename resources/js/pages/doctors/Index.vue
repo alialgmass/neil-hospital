@@ -117,8 +117,8 @@ type DeptOverride = { enabled: boolean; fee_type: FeeType; fee_value: number };
 // Default fee per department when an override card is first enabled
 // (surgery/lasik/laser/pentacam aren't offered — see overridableDepts).
 const deptOverrideDefaults: Record<string, { fee_type: FeeType; fee_value: number }> = {
-    clinic: { fee_type: 'percentage', fee_value: 40 },
-    labs:   { fee_type: 'percentage', fee_value: 30 },
+    clinic: { fee_type: 'percentage', fee_value: 0 },
+    labs:   { fee_type: 'percentage', fee_value: 0 },
 };
 function defaultOverride(key: string): DeptOverride {
     const d = deptOverrideDefaults[key] ?? { fee_type: 'percentage' as FeeType, fee_value: 0 };
@@ -138,7 +138,7 @@ const form = useForm({
     specialty: '',
     phone:     '',
     fee_type:  'percentage' as FeeType,
-    fee_value: 40,
+    fee_value: 0,
     is_active: true,
     is_anesthesiologist: false,
     dept_fees: {} as Record<string, DeptFeeEntry>,
@@ -169,7 +169,7 @@ function openAdd() {
     editingId.value = null;
     form.reset();
     form.fee_type  = 'percentage';
-    form.fee_value = 40;
+    form.fee_value = 0;
     form.is_active = true;
     form.is_anesthesiologist = false;
     form.departments = [];

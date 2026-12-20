@@ -41,25 +41,45 @@ class ServicePricingService
     /**
      * The insurance price for the given service + eye side.
      *
-     * Uses the insurance one-eye / both-eyes prices, falling back to the
-     * general `ins_price` (doubled for both eyes). When the service has no
-     * insurance price configured at all, the cash eye price is used.
+     * One eye: the insurance one-eye price, then the general `ins_price`,
+     * then the cash eye price. Both eyes: see insuranceBothEyesPrice().
      */
     public function resolveInsuranceEyePrice(Service $service, ?EyeSide $eyeSide): ?float
     {
+        if ($eyeSide === EyeSide::OU) {
+            return $this->insuranceBothEyesPrice($service);
+        }
+
         $legacy = (float) $service->ins_price > 0 ? (float) $service->ins_price : null;
         $oneEye = $service->ins_one_eye_price !== null ? (float) $service->ins_one_eye_price : $legacy;
-        $bothEyes = $service->ins_both_eyes_price !== null ? (float) $service->ins_both_eyes_price : null;
-
-        if ($oneEye === null && $bothEyes === null) {
-            return $this->resolveEyePrice($service, $eyeSide);
-        }
-
-        if ($eyeSide === EyeSide::OU) {
-            return $bothEyes ?? $oneEye * 2;
-        }
 
         return $oneEye ?? $this->resolveEyePrice($service, $eyeSide);
+    }
+
+    /**
+     * The insurer pays the agreed price as it stands: without a both-eyes
+     * price the one-eye price covers both eyes, it is never doubled. Takes
+     * the first price set (a 0 counts as not set).
+     */
+    private function insuranceBothEyesPrice(Service $service): ?float
+    {
+        $candidates = [
+            $service->ins_both_eyes_price,
+            $service->ins_one_eye_price,
+            $service->ins_price,
+            $service->both_eyes_price,
+            $service->one_eye_price,
+            $service->price,
+        ];
+
+        foreach ($candidates as $price) {
+            if ((float) $price > 0) {
+                return (float) $price;
+            }
+        }
+
+        // Nothing above 0: 0.0 for a service priced at 0, null for one with no price.
+        return $this->resolveEyePrice($service, EyeSide::OU);
     }
 
     /**

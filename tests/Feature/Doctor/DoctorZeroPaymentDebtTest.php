@@ -197,12 +197,12 @@ class DoctorZeroPaymentDebtTest extends TestCase
     {
         $booking = $this->createBooking('lasik', $this->lasikService, 8000);
 
-        // OD → one_eye_price 4000; the 200 dev fee is not the doctor's.
+        // OD → one_eye_price 4000 less the 200 dev fee: the fund fee is never the doctor's.
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(4000.0, $this->periodDebt());
+        $this->assertEquals(3800.0, $this->periodDebt());
     }
 
     public function test_lasik_debt_uses_both_eyes_price_for_an_ou_booking(): void
@@ -210,12 +210,12 @@ class DoctorZeroPaymentDebtTest extends TestCase
         $booking = $this->createBooking('lasik', $this->lasikService, 8000);
         $booking->update(['eye_side' => 'OU']);
 
-        // OU → both_eyes_price 7000.
+        // OU → both_eyes_price 7000 less the 200 dev fee.
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", [
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(7000.0, $this->periodDebt());
+        $this->assertEquals(6800.0, $this->periodDebt());
     }
 
     /** Only a case the patient paid nothing for is debt — a partly collected one is not. */
@@ -292,7 +292,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
         $this->assertSame(1525.0, $this->ledgerDebt($booking, '4070'));
     }
 
-    /** Real case (P-5, Argon): the doctor owes the center price only, posted to laser revenue. */
+    /** Real case (P-5, Argon): the doctor owes the center price less the dev fee, posted to laser revenue. */
     public function test_laser_debt_is_the_center_price_posted_to_laser_revenue(): void
     {
         $service = Service::create([
@@ -305,12 +305,12 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(650.0, $this->periodDebt());
+        $this->assertEquals(550.0, $this->periodDebt());
 
         $this->earnDues(2000);
         $this->payOutPeriod();
 
-        $this->assertSame(650.0, $this->ledgerDebt($booking, '4050'));
+        $this->assertSame(550.0, $this->ledgerDebt($booking, '4050'));
     }
 
     /** Paying the same period twice never deducts a case twice. */
@@ -330,7 +330,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
         $this->payOutPeriod();
         $this->payOutPeriod();
 
-        $this->assertSame(500.0, $this->ledgerDebt($booking, '4050'));
+        $this->assertSame(400.0, $this->ledgerDebt($booking, '4050'));
     }
 
     /** Supplies recorded after the write-off must still reach the doctor's debt. */

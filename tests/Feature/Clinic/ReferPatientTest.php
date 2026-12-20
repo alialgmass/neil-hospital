@@ -10,6 +10,7 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
 use Modules\Clinic\Models\ClinicSheet;
 use Modules\Insurance\Models\InsuranceCompany;
+use Modules\Insurance\Models\PriceList;
 use Modules\Surgery\Models\Surgery;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -248,6 +249,28 @@ class ReferPatientTest extends TestCase
             'insurance_company_id' => $company->id,
             'invoice_amount' => 5000,
         ]);
+    }
+
+    public function test_an_insured_referral_takes_the_companys_price_list_price_for_both_eyes(): void
+    {
+        $company = InsuranceCompany::create(['name' => 'شركة تأمين', 'status' => 'active']);
+        $booking = $this->makeBooking(['ins_company_id' => $company->id, 'pay_method' => 'insurance']);
+        $service = $this->makeSurgeryService();
+        PriceList::create([
+            'name' => 'عقد الشركة', 'type' => 'insurance', 'ins_company_id' => $company->id,
+            'ins_coverage' => 90, 'is_active' => true,
+        ])->items()->create(['service_id' => $service->id, 'price' => 2500]);
+
+        $this->actingAs($this->user)
+            ->post("/clinic/{$booking->id}/refer", [
+                'referral_to' => 'surgery',
+                'create_follow_up' => true,
+                'service_id' => $service->id,
+                'eye_side' => 'OU',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame('2500.00', Booking::where('dept', 'surgery')->sole()->price);
     }
 
     public function test_referral_without_a_service_stays_cash(): void

@@ -61,7 +61,7 @@ class AutoPostDevelopmentFeeAction
 
         $key = self::KEY_PREFIX.":{$booking->file_no}";
 
-        if (JournalEntry::where('idempotency_key', $key)->whereNull('reversed_at')->exists()) {
+        if ($this->liveEntries($key)->exists()) {
             $this->postRevenueShare($booking, $fee);
 
             return;
@@ -89,7 +89,7 @@ class AutoPostDevelopmentFeeAction
             'amount' => $fee,
             'source' => JournalSource::AUTO_BOOKING,
             'reference' => $booking->file_no,
-            'idempotency_key' => $key,
+            'idempotency_key' => $this->nextKey($key),
             'cost_center' => CostCenter::Admin,
             'booking_id' => $booking->id,
         ]);
@@ -106,7 +106,7 @@ class AutoPostDevelopmentFeeAction
     {
         $key = self::KEY_PREFIX."_revenue:{$booking->file_no}";
 
-        if (JournalEntry::where('idempotency_key', $key)->whereNull('reversed_at')->exists()) {
+        if ($this->liveEntries($key)->exists()) {
             return;
         }
 
@@ -127,7 +127,7 @@ class AutoPostDevelopmentFeeAction
             'amount' => $fee,
             'source' => JournalSource::AUTO_BOOKING,
             'reference' => $booking->file_no,
-            'idempotency_key' => $key,
+            'idempotency_key' => $this->nextKey($key),
             'cost_center' => CostCenter::forDepartment($booking->dept),
         ]);
     }
@@ -144,6 +144,76 @@ class AutoPostDevelopmentFeeAction
     {
         return $query->where(fn ($q) => $q->whereNull('idempotency_key')
             ->orWhere('idempotency_key', 'not like', self::KEY_PREFIX.'%'));
+    }
+
+    /**
+     * Re-align a booking's posted fund entries with its service's current fee
+     * and revenue account (the service was edited). Bookings whose fee was
+     * never posted are left to the normal payment flow.
+     */
+    public function resync(Booking $booking): void
+    {
+        $booking->unsetRelation('service');
+
+        $transferKey = self::KEY_PREFIX.":{$booking->file_no}";
+        $revenueKey = self::KEY_PREFIX."_revenue:{$booking->file_no}";
+
+        $transfers = $this->liveEntries($transferKey)->get();
+        $revenueShares = $this->liveEntries($revenueKey)->get();
+
+        if ($transfers->isEmpty() && $revenueShares->isEmpty()) {
+            return;
+        }
+
+        $fee = $booking->pay_method === PayMethod::Cash ? round($this->resolveFee($booking) ?? 0.0, 2) : 0.0;
+        $revenueAccountId = (string) $this->bookingRevenueAccount->idFor($booking);
+
+        $isAligned = $transfers->every(fn (JournalEntry $entry): bool => round((float) $entry->amount, 2) === $fee)
+            && $revenueShares->every(fn (JournalEntry $entry): bool => round((float) $entry->amount, 2) === $fee
+                && (string) $entry->debit_account_id === $revenueAccountId);
+
+        if ($isAligned) {
+            return;
+        }
+
+        foreach ($transfers->concat($revenueShares) as $entry) {
+            $this->journalService->reverse(
+                entry: $entry,
+                reversalSource: JournalSource::REVERSAL,
+                reference: $booking->file_no,
+                description: "عكس رسوم خزنة التطوير — تعديل الخدمة: {$booking->file_no}",
+                date: $booking->visit_date->toDateString(),
+            );
+        }
+
+        $this->execute($booking);
+    }
+
+    /**
+     * Live (not reversed) entries for a fund key — the original key, or a
+     * re-post of it (`{key}:r{n}`) after the service's fee changed.
+     *
+     * @return Builder<JournalEntry>
+     */
+    private function liveEntries(string $key): Builder
+    {
+        return $this->entriesFor($key)->whereNull('reversed_at');
+    }
+
+    /** The key for the next posting: the original first, then `{key}:r{n}`. */
+    private function nextKey(string $key): string
+    {
+        $posted = $this->entriesFor($key)->count();
+
+        return $posted === 0 ? $key : "{$key}:r{$posted}";
+    }
+
+    /** @return Builder<JournalEntry> */
+    private function entriesFor(string $key): Builder
+    {
+        return JournalEntry::where(fn (Builder $query) => $query
+            ->where('idempotency_key', $key)
+            ->orWhere('idempotency_key', 'like', "{$key}:r%"));
     }
 
     private function resolveFee(Booking $booking): ?float

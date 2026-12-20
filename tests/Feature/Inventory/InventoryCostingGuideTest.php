@@ -73,8 +73,8 @@ class InventoryCostingGuideTest extends TestCase
             ['item_id' => $over->id, 'physical_qty' => 20],   // 10 × 30 = 300 surplus
         ]);
 
-        $this->assertEquals(500.0, (float) Account::where('code', '5010')->value('balance'));
-        $this->assertEquals(300.0, (float) Account::where('code', '4220')->value('balance'));
+        // Shortage 500 raises cost, surplus 300 lowers the same cost account: 500 − 300.
+        $this->assertEquals(200.0, (float) Account::where('code', '5010')->value('balance'));
         $this->assertEquals(-200.0, (float) Account::where('code', '1051')->value('balance'));
 
         $check = app(GuideConformanceService::class)->run()['inventory'];

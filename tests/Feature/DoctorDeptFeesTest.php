@@ -82,6 +82,94 @@ class DoctorDeptFeesTest extends TestCase
         $this->assertEquals(250.0, $result['total_claims']);
     }
 
+    public function test_clinic_override_of_zero_gives_no_dues_even_with_a_global_fee(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. صفر عيادة',
+            'fee_type' => 'percentage',
+            'fee_value' => 40,
+            'dept_fees' => ['clinic' => ['fee_type' => 'percentage', 'fee_value' => 0]],
+        ]);
+
+        $this->assertEquals(0.0, $this->clinicClaims($doctor, 1000));
+    }
+
+    public function test_clinic_fixed_override_gives_exactly_that_amount(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. ثابت عيادة',
+            'fee_type' => 'percentage',
+            'fee_value' => 40,
+            'dept_fees' => ['clinic' => ['fee_type' => 'fixed', 'fee_value' => 150]],
+        ]);
+
+        $this->assertEquals(150.0, $this->clinicClaims($doctor, 1000));
+    }
+
+    public function test_clinic_override_saved_in_the_legacy_type_value_shape_is_applied(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. قديم',
+            'fee_type' => 'percentage',
+            'fee_value' => 40,
+            'dept_fees' => ['clinic' => ['type' => 'percentage', 'value' => 20]],
+        ]);
+
+        $this->assertEquals(200.0, $this->clinicClaims($doctor, 1000));
+    }
+
+    public function test_clinic_without_override_and_a_zero_global_fee_gives_no_dues(): void
+    {
+        $doctor = Doctor::create(['name' => 'د. بدون أتعاب', 'fee_type' => 'percentage', 'fee_value' => 0]);
+
+        $this->assertEquals(0.0, $this->clinicClaims($doctor, 1000));
+    }
+
+    public function test_migration_rewrites_legacy_dept_fees_keys(): void
+    {
+        $doctor = Doctor::create([
+            'name' => 'د. ترحيل',
+            'fee_type' => 'percentage',
+            'fee_value' => 40,
+            'dept_fees' => [
+                'clinic' => ['type' => 'percentage', 'value' => 0],
+                'labs' => ['fee_type' => 'percentage', 'fee_value' => 25],
+            ],
+        ]);
+
+        (require database_path('migrations/2026_12_20_065632_normalize_doctor_dept_fees_keys.php'))->up();
+
+        $this->assertSame([
+            'clinic' => ['fee_type' => 'percentage', 'fee_value' => 0],
+            'labs' => ['fee_type' => 'percentage', 'fee_value' => 25],
+        ], $doctor->fresh()->dept_fees);
+    }
+
+    /** Total claims for one paid cash clinic booking at $price. */
+    private function clinicClaims(Doctor $doctor, float $price): float
+    {
+        DB::table('bookings')->insert([
+            'id' => Str::ulid()->toString(),
+            'doctor_id' => $doctor->id,
+            'patient_name' => 'مريض عيادة',
+            'file_no' => 'C-'.Str::random(6),
+            'dept' => 'clinic',
+            'service_name' => 'كشف',
+            'price' => $price,
+            'paid_amount' => $price,
+            'ins_amount' => 0,
+            'pay_status' => 'paid',
+            'visit_date' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $result = app(DoctorClaimsService::class)
+            ->calculateClaims($doctor->id, now()->subDay()->toDateString(), now()->addDay()->toDateString());
+
+        return (float) $result['total_claims'];
+    }
+
     public function test_claims_service_falls_back_to_global_fee_when_no_dept_override(): void
     {
         $doctor = Doctor::create([

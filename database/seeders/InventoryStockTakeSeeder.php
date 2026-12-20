@@ -23,7 +23,7 @@ use Modules\Inventory\Models\InventoryItem;
  * - Counted quantity = store count × PACK_SIZES (when the sheet states the
  *   pack) + the numeric «جرد العمليات» (operating-room) count.
  * - Quantities are set through StockTakeAdjustmentAction: one ADJ permit,
- *   each variance posted at the item's unit_cost (surplus → 4220, shortage → 5010).
+ *   each variance posted at the item's unit_cost (surplus and shortage both against the item's cost account, e.g. 5010).
  * - Items absent from the sheets are untouched. Re-running is a no-op once
  *   the counts match.
  */

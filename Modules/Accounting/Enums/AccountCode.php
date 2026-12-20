@@ -83,7 +83,6 @@ enum AccountCode: string
     case INSURANCE_LASER_REVENUE = '4150';
     case OTHER_REVENUE_GROUP = '4200';
     case SUPPLIES_REVENUE = '4210'; // بيع مستلزمات حقيقي للمريض
-    case MISC_REVENUE = '4220';
     case ASSET_SALE_GAIN = '4250';
     case CONTRA_REVENUE_GROUP = '4900';
     case PATIENT_DISCOUNTS = '4910';

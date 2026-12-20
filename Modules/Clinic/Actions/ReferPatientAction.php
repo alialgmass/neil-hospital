@@ -6,9 +6,10 @@ use App\Services\ActivityLogService;
 use Illuminate\Validation\ValidationException;
 use Modules\Booking\Actions\CreateBookingAction;
 use Modules\Booking\DTOs\BookingData;
+use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
-use Modules\Booking\Services\ServicePricingService;
+use Modules\Booking\Services\BookingPriceResolver;
 use Modules\Clinic\Models\ClinicSheet;
 use Modules\Clinic\Repositories\Contracts\ClinicSheetRepositoryInterface;
 use Modules\Surgery\Services\SurgeryService;
@@ -18,7 +19,7 @@ class ReferPatientAction
     public function __construct(
         private readonly ClinicSheetRepositoryInterface $clinicSheetRepository,
         private readonly CreateBookingAction $createBookingAction,
-        private readonly ServicePricingService $servicePricing,
+        private readonly BookingPriceResolver $bookingPriceResolver,
         private readonly SurgeryService $surgeryService,
         private readonly ActivityLogService $activityLog,
     ) {}
@@ -32,8 +33,8 @@ class ReferPatientAction
      * name/phone match.
      *
      * When a service is chosen, the follow-up booking carries it along with
-     * the eye side, and its price is derived server-side from the service's
-     * one-eye / both-eyes prices — so an operation referral enters the normal
+     * the eye side, and its price is decided server-side like the booking
+     * form's (the insurer's price list, then the service's eye prices) — so an operation referral enters the normal
      * booking flow fully priced (and, for surgery/lasik, already scheduled
      * with the right eye by {@see CreateBookingAction}).
      *
@@ -73,6 +74,7 @@ class ReferPatientAction
             // against the same company. Insurance requires a service, so a
             // service-less referral falls back to cash at reception.
             $isInsured = $service && $originalBooking->ins_company_id;
+            $payMethod = $isInsured ? PayMethod::Insurance : PayMethod::Cash;
 
             $followUpData = BookingData::fromArray([
                 'patient_name' => $originalBooking->patient_name,
@@ -87,9 +89,14 @@ class ReferPatientAction
                 'service_id' => $service?->id,
                 'service_name' => $service?->name,
                 'eye_side' => $eyeSide,
-                'price' => $this->servicePricing->priceFor($serviceId, $eyeSide, null, (bool) $isInsured) ?? 0,
+                'price' => $this->bookingPriceResolver->catalogPriceFor(
+                    $service?->id,
+                    $eyeSide,
+                    $payMethod->value,
+                    $originalBooking->ins_company_id,
+                ) ?? 0,
                 'ins_company_id' => $isInsured ? $originalBooking->ins_company_id : null,
-                'pay_method' => $isInsured ? 'insurance' : 'cash',
+                'pay_method' => $payMethod->value,
                 // Same-day: the patient is being routed to the next stop of
                 // *this* visit, not scheduled for a future date.
                 'visit_date' => today()->toDateString(),

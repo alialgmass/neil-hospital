@@ -10,10 +10,9 @@ use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Actions\AutoPostDoctorDuesAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
-use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
-use Modules\Booking\Services\ServicePricingService;
+use Modules\Booking\Services\BookingPriceResolver;
 use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Models\Doctor;
@@ -28,7 +27,7 @@ class PayBookingController extends Controller
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly PostDelegatedDoctorDuesForPaymentAction $postDelegatedDues,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
-        private readonly ServicePricingService $servicePricing,
+        private readonly BookingPriceResolver $bookingPriceResolver,
     ) {}
 
     public function __invoke(Request $request, string $id): RedirectResponse
@@ -48,10 +47,11 @@ class PayBookingController extends Controller
         // figure instead of being capped at the first instalment.
         $bookingPrice = (float) $booking->price;
         $servicePrice = $booking->service_id
-            ? (float) ($this->servicePricing->priceFor(
+            ? (float) ($this->bookingPriceResolver->catalogPriceFor(
                 $booking->service_id,
                 $booking->eye_side?->value,
-                isInsurance: $booking->pay_method === PayMethod::Insurance,
+                $booking->pay_method?->value,
+                $booking->ins_company_id,
             ) ?? 0)
             : 0.0;
         $agreedPrice = $bookingPrice > 0 ? $bookingPrice : $servicePrice;

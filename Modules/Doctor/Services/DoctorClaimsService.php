@@ -353,7 +353,8 @@ class DoctorClaimsService
      * surgery     — supplies (items + بنود) at their selling price and the
      *               delegated/anesthesia doctors' declared fees: exactly what
      *               the share calculation deducts.
-     * laser/lasik — the center's price for the booked side.
+     * laser/lasik — the center's price for the booked side, less the
+     *               development-fund fee.
      *
      * These are owed in full whatever price was agreed with the patient (a
      * surgery booked at 0 still consumed its supplies); whatever was already
@@ -387,7 +388,9 @@ class DoctorClaimsService
             $centerPrice = $this->centerPriceFor($booking->service_id, $booking->eye_side);
 
             if ($centerPrice !== null) {
-                return max(0.0, round($centerPrice - $collected, 2));
+                $devFee = $this->shareLookup->devFee($booking->service_id);
+
+                return max(0.0, round($centerPrice - $devFee - $collected, 2));
             }
         }
 

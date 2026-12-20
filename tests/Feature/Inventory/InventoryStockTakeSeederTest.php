@@ -75,8 +75,8 @@ class InventoryStockTakeSeederTest extends TestCase
         $this->seed(InventoryStockTakeSeeder::class);
 
         $this->assertSame(1, StockPermit::where('permit_no', 'like', 'ADJ-%')->count());
-        $this->assertEquals(7000.0, (float) Account::where('code', '4220')->value('balance'));
-        $this->assertEquals(2024.0, (float) Account::where('code', '5010')->value('balance'));
+        // Surplus 7000 lowers cost, shortage 2024 raises it — both on 5010.
+        $this->assertEquals(2024.0 - 7000.0, (float) Account::where('code', '5010')->value('balance'));
         $this->assertEquals(7000.0 - 2024.0, (float) Account::where('code', '1051')->value('balance'));
     }
 

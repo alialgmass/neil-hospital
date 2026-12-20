@@ -4,6 +4,7 @@ namespace Modules\Booking\Actions;
 
 use App\Enums\Department;
 use App\Services\ActivityLogService;
+use BackedEnum;
 use Illuminate\Database\QueryException;
 use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
 use Modules\Booking\DTOs\BookingData;
@@ -82,7 +83,17 @@ class UpdateBookingAction
             || $old->pay_method !== $booking->pay_method
             || $old->dept !== $booking->dept
             || (string) $old->doctor_id !== (string) $booking->doctor_id
-            || (string) $old->service_id !== (string) $booking->service_id;
+            || (string) $old->service_id !== (string) $booking->service_id
+            || $this->eyeSideValue($old) !== $this->eyeSideValue($booking)
+            || $old->visit_date?->toDateString() !== $booking->visit_date?->toDateString();
+    }
+
+    /** The eye side drives the laser/lasik center price, hence the doctor's share. */
+    private function eyeSideValue(Booking $booking): ?string
+    {
+        $eyeSide = $booking->eye_side;
+
+        return $eyeSide instanceof BackedEnum ? (string) $eyeSide->value : ($eyeSide !== null ? (string) $eyeSide : null);
     }
 
     /**

@@ -12,6 +12,7 @@ use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Accounting\Services\SubledgerAccountResolver;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
+use Modules\Booking\Models\Service;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
 use Spatie\Permission\Models\Permission;
@@ -219,6 +220,93 @@ class EditPriceResyncTest extends TestCase
 
         $this->assertEquals(0, $this->periodDebt($this->doctor));
         $this->assertEquals($debt, $this->periodDebt($this->otherDoctor));
+    }
+
+    /** Reported case: a 50% doctor's paid clinic case re-assigned to another doctor at a new price. */
+    public function test_changing_doctor_and_price_of_a_paid_booking_recalculates_both_doctors_dues(): void
+    {
+        $this->otherDoctor->update(['fee_value' => 30]);
+
+        $booking = $this->book();
+        $this->pay($booking, 500);
+        $this->assertEquals(250, $this->liveDues($booking, $this->doctor));
+
+        $booking = $this->edit($booking, [
+            'doctor_id' => $this->otherDoctor->id, 'price' => 800, 'paid_amount' => 800, 'pay_status' => 'paid',
+        ]);
+
+        $this->assertEquals(0, $this->liveDues($booking, $this->doctor));
+        $this->assertEquals(240, $this->liveDues($booking, $this->otherDoctor));
+        $this->assertEquals(0, $this->claimsFor($this->doctor));
+        $this->assertEquals(240, $this->claimsFor($this->otherDoctor));
+    }
+
+    public function test_a_booking_paid_at_creation_moves_its_dues_when_the_doctor_and_price_change(): void
+    {
+        $booking = $this->book(['paid_amount' => 500, 'pay_status' => 'paid']);
+        $this->assertEquals(250, $this->liveDues($booking, $this->doctor));
+
+        $booking = $this->edit($booking, [
+            'doctor_id' => $this->otherDoctor->id, 'price' => 600, 'paid_amount' => 600, 'pay_status' => 'paid',
+        ]);
+
+        $this->assertEquals(0, $this->liveDues($booking, $this->doctor));
+        $this->assertEquals(300, $this->liveDues($booking, $this->otherDoctor));
+    }
+
+    /**
+     * Archived / imported bookings are paid but carry no posted revenue or
+     * dues: nothing is back-posted, but the doctors' claims still follow the edit.
+     */
+    public function test_editing_a_paid_booking_with_nothing_posted_moves_the_claims(): void
+    {
+        $booking = $this->book(['paid_amount' => 500, 'pay_status' => 'paid']);
+        JournalEntry::where('reference', $booking->file_no)->delete();
+
+        $booking = $this->edit($booking, [
+            'doctor_id' => $this->otherDoctor->id, 'price' => 800, 'paid_amount' => 800, 'pay_status' => 'paid',
+        ]);
+
+        $this->assertEquals(0, $this->claimsFor($this->doctor));
+        $this->assertEquals(400, $this->claimsFor($this->otherDoctor));
+        $this->assertSame(0, JournalEntry::where('reference', $booking->file_no)->count());
+    }
+
+    public function test_changing_the_eye_side_of_a_paid_laser_booking_restates_the_dues(): void
+    {
+        $service = Service::create([
+            'name' => 'ليزر', 'dept' => 'laser', 'price' => 1000, 'dev_treasury_fee' => 0,
+            'one_eye_price' => 600, 'both_eyes_price' => 900, 'center_type' => 'fixed', 'center_val' => 0,
+        ]);
+        $booking = $this->book(['dept' => 'laser', 'service_id' => $service->id, 'service_name' => $service->name, 'price' => 1000]);
+        $this->pay($booking, 1000);
+        $this->assertEquals(400, $this->liveDues($booking, $this->doctor));
+
+        $booking = $this->edit($booking, [
+            'dept' => 'laser', 'service_id' => $service->id, 'service_name' => $service->name,
+            'eye_side' => 'OU', 'price' => 1000, 'paid_amount' => 1000, 'pay_status' => 'paid',
+        ]);
+
+        $this->assertEquals(100, $this->liveDues($booking, $this->doctor));
+    }
+
+    public function test_reposted_dues_keep_the_visit_date(): void
+    {
+        $booking = $this->book();
+        $this->pay($booking, 500);
+
+        $booking = $this->edit($booking, ['doctor_id' => $this->otherDoctor->id, 'paid_amount' => 500, 'pay_status' => 'paid']);
+
+        $live = JournalEntry::where('reference', $booking->file_no)
+            ->where('idempotency_key', 'like', 'doctor_dues:%')
+            ->whereNull('reversed_at')->whereNull('reversal_of_id')->sole();
+
+        $this->assertSame('2026-12-07', $live->date->toDateString());
+    }
+
+    private function claimsFor(Doctor $doctor): float
+    {
+        return (float) app(DoctorClaimsService::class)->calculateClaims($doctor->id, null, null)['total_claims'];
     }
 
     public function test_saving_an_edited_booking_twice_posts_nothing_more(): void

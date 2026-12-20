@@ -3,6 +3,7 @@
 namespace Modules\Inventory\Services;
 
 use Illuminate\Pagination\LengthAwarePaginator;
+use Modules\Booking\Actions\ResyncServiceAccountingAction;
 use Modules\Inventory\Enums\CenterShareType;
 use Modules\Inventory\Models\Service;
 
@@ -38,7 +39,17 @@ class MedicalServiceService
             $data['code'] = mb_strtoupper(trim($data['code']));
         }
 
+        $original = $service->getAttributes();
+
         $service->update($this->calculateShares($data));
+
+        $changed = array_keys($service->getChanges());
+
+        // The bookings' dues, fund entries and revenue lines were posted from
+        // the old settings — re-align them with the edit.
+        if ($changed !== []) {
+            app(ResyncServiceAccountingAction::class)->execute($service->id, $original, $changed);
+        }
 
         return $service;
     }
