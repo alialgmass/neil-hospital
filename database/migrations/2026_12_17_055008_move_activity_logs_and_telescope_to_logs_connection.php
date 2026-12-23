@@ -42,7 +42,9 @@ return new class extends Migration
         $main = DB::getDefaultConnection();
         $target = config('activity-log.connection');
 
-        if ($target === $main) {
+        // A stale config cache yields null, which resolves to the main
+        // connection: copying would be onto itself and then drop the table.
+        if (! $target || $target === $main) {
             return;
         }
 
