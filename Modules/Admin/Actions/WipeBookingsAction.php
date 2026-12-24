@@ -13,6 +13,10 @@ use Modules\Clinic\Models\MedicalExamination;
 use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Inventory\Enums\PermitType;
+use Modules\Inventory\Models\StockMovement;
+use Modules\Inventory\Models\StockPermit;
+use Modules\Inventory\Models\StockPermitItem;
 use Modules\Labs\Models\DiagnosticResult;
 use Modules\Surgery\Models\Surgery;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
@@ -58,6 +62,7 @@ class WipeBookingsAction
             // Item sales invoices post to the ledger, so they go with it.
             DB::table('item_sales_invoice_items')->delete();
             DB::table('item_sales_invoices')->delete();
+            $this->deleteStockIssuePermits();
             // Reset running balances: accounts (ledgers) and doctor debt.
             DB::table('accounts')->update(['balance' => 0]);
             DB::table('doctors')->update(['doctor_debt_balance' => 0]);
@@ -83,6 +88,9 @@ class WipeBookingsAction
                     }
                 });
 
+            // Clinical rows are cleared whole, not by booking id: MyISAM ignores
+            // cascades, so rows orphaned by earlier booking deletions remain.
+
             // 2. Doctor delegations
             BookingDoctorDelegation::query()->delete();
 
@@ -90,22 +98,22 @@ class WipeBookingsAction
             DoctorEntitlement::query()->delete();
 
             // 4. Insurance claims
-            InsuranceClaim::whereIn('booking_id', $bookingIds)->delete();
+            InsuranceClaim::query()->delete();
 
             // 5. Surgeries
-            Surgery::whereIn('booking_id', $bookingIds)->delete();
+            Surgery::query()->delete();
 
             // 6. Diagnostic results
-            DiagnosticResult::whereIn('booking_id', $bookingIds)->delete();
+            DiagnosticResult::query()->delete();
 
             // 7. Medical examinations
-            MedicalExamination::whereIn('booking_id', $bookingIds)->delete();
+            MedicalExamination::query()->delete();
 
             // 8. Clinic sheets
-            ClinicSheet::whereIn('booking_id', $bookingIds)->delete();
+            ClinicSheet::query()->delete();
 
             // 9. Booking services
-            BookingService::whereIn('booking_id', $bookingIds)->delete();
+            BookingService::query()->delete();
 
             // 10. Activity logs for bookings (own SQLite connection: chunk the
             // id list to stay under SQLite's bound-parameter limit).
@@ -121,5 +129,25 @@ class WipeBookingsAction
 
             return $totalBookings;
         });
+    }
+
+    /**
+     * Delete stock issue vouchers with their lines and movement-log rows.
+     *
+     * Stock-take settlements (ADJ-) and on-hand quantities are kept. Children
+     * go first and explicitly because MyISAM does not cascade.
+     */
+    private function deleteStockIssuePermits(): void
+    {
+        $permits = fn () => StockPermit::query()
+            ->where('type', PermitType::Out)
+            ->where('permit_no', 'not like', 'ADJ-%');
+
+        StockMovement::query()
+            ->where('reference_type', (new StockPermit)->getMorphClass())
+            ->whereIn('reference_id', $permits()->select('id'))
+            ->delete();
+        StockPermitItem::query()->whereIn('permit_id', $permits()->select('id'))->delete();
+        $permits()->delete();
     }
 }

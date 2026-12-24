@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Department;
+use App\Enums\EyeSide;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +23,13 @@ use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorDebtSettlement;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Inventory\Actions\RecordStockMovementAction;
+use Modules\Inventory\Enums\ItemCategory;
+use Modules\Inventory\Enums\ItemUnit;
+use Modules\Inventory\Enums\PermitType;
+use Modules\Inventory\Enums\StockMovementType;
+use Modules\Inventory\Models\InventoryItem;
+use Modules\Inventory\Models\StockPermit;
 use Modules\Labs\Models\DiagnosticResult;
 use Modules\Surgery\Models\Surgery;
 use Spatie\Permission\Models\Permission;
@@ -251,5 +260,61 @@ class WipeBookingsTest extends TestCase
         $this->assertDatabaseMissing('booking_doctor_delegations', ['booking_id' => $booking->id]);
         $this->assertDatabaseMissing('treasury_entries', ['booking_id' => $booking->id]);
         $this->assertDatabaseMissing('journal_entries', ['reference' => 'F-1001']);
+    }
+
+    public function test_wipe_deletes_surgeries_orphaned_by_earlier_booking_deletions(): void
+    {
+        $admin = User::factory()->create();
+        $admin->givePermissionTo('settings.manage');
+
+        // Production tables are MyISAM, so orphans exist there despite the FK.
+        // Deferring SQLite's check lets the test create one inside its transaction.
+        DB::statement('PRAGMA defer_foreign_keys = ON');
+        $surgery = Surgery::create([
+            'booking_id' => (string) Str::ulid(),
+            'dept' => Department::Lasik,
+            'eye' => EyeSide::cases()[0],
+        ]);
+
+        $this->actingAs($admin)->delete(route('settings.wipe-bookings'))->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('surgeries', ['id' => $surgery->id]);
+    }
+
+    public function test_wipe_deletes_stock_issue_permits_but_keeps_other_permits_and_quantities(): void
+    {
+        $admin = User::factory()->create();
+        $admin->givePermissionTo('settings.manage');
+
+        $item = InventoryItem::create([
+            'name' => 'Drops', 'code' => 'DR-1', 'category' => ItemCategory::cases()[0],
+            'unit' => ItemUnit::cases()[0], 'quantity' => 7, 'unit_cost' => 5,
+        ]);
+        $issue = $this->makePermit($item, 'OUT-2026-00001', PermitType::Out, StockMovementType::Issue);
+        $receipt = $this->makePermit($item, 'IN-2026-00001', PermitType::In, StockMovementType::ManualAdd);
+        $stockTake = $this->makePermit($item, 'ADJ-2026-00001', PermitType::Out, StockMovementType::Shortage);
+
+        $this->actingAs($admin)->delete(route('settings.wipe-bookings'))->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('stock_permits', ['id' => $issue->id]);
+        $this->assertDatabaseMissing('stock_permit_items', ['permit_id' => $issue->id]);
+        $this->assertDatabaseMissing('stock_movements', ['reference_id' => $issue->id]);
+
+        foreach ([$receipt, $stockTake] as $kept) {
+            $this->assertDatabaseHas('stock_permits', ['id' => $kept->id]);
+            $this->assertDatabaseHas('stock_permit_items', ['permit_id' => $kept->id]);
+            $this->assertDatabaseHas('stock_movements', ['reference_id' => $kept->id]);
+        }
+
+        $this->assertEquals(7, $item->fresh()->quantity);
+    }
+
+    private function makePermit(InventoryItem $item, string $permitNo, PermitType $type, StockMovementType $movementType): StockPermit
+    {
+        $permit = StockPermit::create(['permit_no' => $permitNo, 'type' => $type, 'reason' => 'test']);
+        $permit->items()->create(['item_id' => $item->id, 'item_name' => $item->name, 'qty' => 2, 'unit_cost' => 5]);
+        app(RecordStockMovementAction::class)->execute($item, $movementType, 2, 5, $permit, $permitNo);
+
+        return $permit;
     }
 }
