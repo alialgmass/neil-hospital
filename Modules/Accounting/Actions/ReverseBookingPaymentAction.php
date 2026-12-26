@@ -2,66 +2,67 @@
 
 namespace Modules\Accounting\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
 use Modules\Accounting\Enums\JournalSource;
-use Modules\Accounting\Enums\TreasuryType;
 use Modules\Accounting\Models\JournalEntry;
-use Modules\Accounting\Models\TreasuryEntry;
+use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
-use Modules\Accounting\Services\TreasuryService;
 use Modules\Booking\Models\Booking;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 
 class ReverseBookingPaymentAction
 {
     public function __construct(
         private readonly JournalService $journalService,
-        private readonly TreasuryService $treasuryService,
     ) {}
 
     /**
-     * Reverse all accounting entries previously posted for a booking.
-     * Called when a booking is cancelled. No-ops gracefully if nothing was posted.
+     * Reverse all accounting entries previously posted for a booking:
+     * revenue entries, the development-fund transfer, any accrued doctor
+     * dues tied to it AND the debt it put on the doctor. Called when a booking is cancelled. No-ops gracefully
+     * if nothing was posted, and skips entries already reversed (idempotent —
+     * safe to call twice).
+     *
+     * Always reverses using the ORIGINAL entry's amount/accounts — never
+     * recalculates today's values. The treasury follows: reversing a cash
+     * (1010) entry records the refund / the fee's return to the main till
+     * through CashTreasuryMirror; card/transfer entries only touch 1020.
      */
     public function execute(Booking $booking): void
     {
         $today = today()->toDateString();
         $reversalRef = 'REV-'.$booking->file_no;
-        $note = "عكس قيد — إلغاء حجز: {$booking->file_no} — {$booking->patient_name}";
+        $bookingDetails = [
+            'ملف' => $booking->file_no,
+            'المريض' => $booking->patient_name,
+            'الخدمة' => $booking->service_name,
+            'القسم' => $booking->dept,
+        ];
 
-        // 1. Reverse journal entries posted for this booking
-        $entries = JournalEntry::whereIn('source', [
-            JournalSource::BOOKING->value,
-            JournalSource::AUTO_BOOKING->value,
-        ])
+        $entries = JournalEntry::where(fn (Builder $query) => $query
+            ->whereIn('source', [
+                JournalSource::BOOKING->value,
+                JournalSource::AUTO_BOOKING->value,
+                JournalSource::DOCTOR_SHIFT->value,
+            ])
+            ->orWhere('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.':%'))
             ->where('reference', $booking->file_no)
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
             ->get();
 
         foreach ($entries as $entry) {
-            $this->journalService->record([
-                'date' => $today,
-                'description' => $note,
-                'debit_account_id' => $entry->credit_account_id, // swapped
-                'credit_account_id' => $entry->debit_account_id,  // swapped
-                'amount' => (float) $entry->amount,
-                'source' => JournalSource::REVERSAL,
-                'reference' => $reversalRef,
-                'cost_center' => $entry->cost_center,
-            ]);
-        }
-
-        // 2. Reverse treasury inflows linked to this booking (refund)
-        $treasuryEntries = TreasuryEntry::where('booking_id', $booking->id)
-            ->where('type', TreasuryType::In->value)
-            ->get();
-
-        foreach ($treasuryEntries as $treasury) {
-            $this->treasuryService->record([
-                'type' => TreasuryType::Out,
-                'description' => "رد مبلغ — إلغاء حجز: {$booking->file_no} — {$booking->patient_name}",
-                'amount' => (float) $treasury->amount,
-                'date' => $today,
-                'source' => JournalSource::REVERSAL,
-                'booking_id' => $booking->id,
-            ]);
+            $this->journalService->reverse(
+                entry: $entry,
+                reversalSource: JournalSource::REVERSAL,
+                reference: $reversalRef,
+                description: JournalNarration::make('عكس قيد — إلغاء حجز', [
+                    ...$bookingDetails,
+                    'المبلغ' => JournalNarration::money($entry->amount),
+                    'البيان الأصلي' => $entry->description,
+                ]),
+                date: $today,
+            );
         }
     }
 }

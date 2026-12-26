@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CalendarPlus } from 'lucide-vue-next';
 import { computed } from 'vue';
+import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
 
 interface Surgery {
     id: string;
@@ -40,11 +41,15 @@ const emit = defineEmits<{
     openSupplies: [id: string];
 }>();
 
+const { can } = usePermissions();
+const canWrite = computed(() => can(`${props.dept}.write`));
+
+/** Same palette as the shared Badge and the surgery bed board. */
 const statusColor: Record<string, string> = {
-    scheduled: '#7B2FA6',
-    prep: '#2980B9',
-    in_progress: '#E74C3C',
-    completed: '#1A8C5B',
+    scheduled: 'var(--p)',
+    prep: 'var(--w)',
+    in_progress: 'var(--a)',
+    completed: 'var(--s)',
     cancelled: '#95A5A6',
 };
 
@@ -90,15 +95,15 @@ function isOwnDept(surgery: Surgery): boolean {
                 </h2>
                 <p class="beds-sub">اضغط على السرير لعرض بيانات الحالة</p>
                 <div class="beds-legend">
-                    <span class="legend-item"><span class="legend-dot" style="background:#7B2FA6" />مجدولة</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:#2980B9" />تحضير</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:#E74C3C" />جارية</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:#1A8C5B" />مكتملة</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--p)" />مجدولة</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--w)" />تحضير</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--a)" />جارية</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:var(--s)" />مكتملة</span>
                     <span class="legend-item"><span class="legend-dot" style="background:#BDC3C7" />فارغة</span>
-                    <span class="legend-item"><span class="legend-dot" style="background:#E67E22" />قسم آخر</span>
+                    <span class="legend-item"><span class="legend-dot" style="background:#64748B" />قسم آخر</span>
                 </div>
             </div>
-            <button class="schedule-btn" @click="emit('scheduleNew')">
+            <button class="schedule-btn" :disabled="!canWrite" :title="canWrite ? undefined : NO_PERMISSION_TITLE" @click="emit('scheduleNew')">
                 <CalendarPlus class="h-4 w-4" />
                 جدولة ليزك
             </button>
@@ -109,12 +114,13 @@ function isOwnDept(surgery: Surgery): boolean {
                 v-for="item in bedMap"
                 :key="item.bed.id"
                 class="bed-card"
+                :class="{ 'bed-card-free': !item.surgery }"
                 :style="
                     item.surgery
-                        ? { background: isOwnDept(item.surgery) ? (statusColor[item.surgery.status] ?? '#7B2FA6') : '#E67E22' }
-                        : { background: '#BDC3C7', opacity: '0.75' }
+                        ? { background: isOwnDept(item.surgery) ? (statusColor[item.surgery.status] ?? 'var(--p)') : '#64748B' }
+                        : undefined
                 "
-                @click="item.surgery && isOwnDept(item.surgery) ? emit('openCase', item.surgery) : emit('scheduleNew')"
+                @click="item.surgery && isOwnDept(item.surgery) ? emit('openCase', item.surgery) : canWrite && emit('scheduleNew')"
             >
                 <div class="bed-card-hd">
                     <span class="text-[13px] font-black">سرير {{ item.displayNumber }}</span>
@@ -138,10 +144,10 @@ function isOwnDept(surgery: Surgery): boolean {
                         <span>الموعد:</span><strong>{{ item.surgery.scheduled_at.slice(0, 16).replace('T', ' ') }}</strong>
                     </p>
                     <div class="mt-2 flex gap-1.5" @click.stop>
-                        <button class="bed-action-btn" @click="emit('openReport', item.surgery!.id)">
+                        <button class="bed-action-btn" :disabled="!canWrite" :title="canWrite ? undefined : NO_PERMISSION_TITLE" @click="emit('openReport', item.surgery!.id)">
                             📋 تقرير
                         </button>
-                        <button class="bed-action-btn" @click="emit('openSupplies', item.surgery!.id)">
+                        <button class="bed-action-btn" :disabled="!canWrite" :title="canWrite ? 'إضافة مستلزمات' : NO_PERMISSION_TITLE" @click="emit('openSupplies', item.surgery!.id)">
                             💊 مستلزمات
                         </button>
                     </div>
@@ -154,8 +160,8 @@ function isOwnDept(surgery: Surgery): boolean {
 
                 <div v-else class="bed-card-empty">
                     <div class="text-2xl">🛏️</div>
-                    <p class="mt-1 text-[11px] opacity-80">سرير فارغ</p>
-                    <div class="mt-2 rounded bg-white/30 px-2 py-1 text-[10px]">+ جدولة ليزك</div>
+                    <p class="mt-1 text-[11px] text-hospital-text-3">سرير فارغ</p>
+                    <div class="bed-free-action">+ جدولة ليزك</div>
                 </div>
             </div>
         </div>
@@ -220,7 +226,7 @@ function isOwnDept(surgery: Surgery): boolean {
     display: flex;
     align-items: center;
     gap: 6px;
-    background: #7B2FA6;
+    background: var(--color-hospital-primary);
     color: #fff;
     border: none;
     border-radius: 8px;
@@ -233,16 +239,19 @@ function isOwnDept(surgery: Surgery): boolean {
     flex-shrink: 0;
     transition: background 0.15s;
 }
-.schedule-btn:hover { background: #6A2890; }
+.schedule-btn:hover { opacity: 0.9; }
+.schedule-btn:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .beds-grid {
     padding: 14px;
     display: grid;
     grid-template-columns: repeat(1, 1fr);
+    align-items: start;
     gap: 12px;
 }
 @media (min-width: 640px)  { .beds-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1024px) { .beds-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1280px) { .beds-grid { grid-template-columns: repeat(4, 1fr); } }
 
 .bed-card {
     border-radius: 10px;
@@ -290,8 +299,33 @@ function isOwnDept(surgery: Surgery): boolean {
     white-space: nowrap;
 }
 .bed-action-btn:hover { background: rgba(255,255,255,0.35); }
+.bed-action-btn:disabled { cursor: not-allowed; opacity: 0.45; }
 .bed-card-empty {
     padding: 20px 12px;
     text-align: center;
+}
+
+/* Free bed: light outlined tile with a clear schedule action, so occupied beds stand out. */
+.bed-card.bed-card-free {
+    background: var(--sf);
+    color: var(--t);
+    border: 1px dashed var(--br);
+    box-shadow: none;
+}
+.bed-card-free .bed-card-hd {
+    background: var(--bg);
+    color: var(--t2);
+}
+.bed-card-free .bed-card-empty {
+    padding: 12px;
+}
+.bed-free-action {
+    margin-top: 8px;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--pp);
+    color: var(--p);
 }
 </style>

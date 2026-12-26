@@ -4,6 +4,7 @@ namespace Modules\Accounting\Services;
 
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Enums\AccountGroup;
 use Modules\Accounting\Models\MonthlySettlement;
 use Modules\Doctor\Models\DoctorPayment;
@@ -18,30 +19,29 @@ class MonthlySettlementService
         $startOfMonth = Carbon::parse($monthPeriod.'-01')->startOfMonth();
         $endOfMonth = $startOfMonth->copy()->endOfMonth();
 
-        // 1. Calculate Revenue (Credits to Revenue accounts)
-        $revenue = DB::table('journal_entries')
-            ->join('accounts', 'journal_entries.credit_account_id', '=', 'accounts.id')
-            ->where('accounts.group', AccountGroup::Revenues->value)
-            ->whereBetween('journal_entries.date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
+        $movement = fn (AccountGroup $group, string $column): float => (float) DB::table('journal_entries')
+            ->join('accounts', "journal_entries.{$column}", '=', 'accounts.id')
+            ->where('accounts.group', $group->value)
+            ->whereDate('journal_entries.date', '>=', $startOfMonth->toDateString())
+            ->whereDate('journal_entries.date', '<=', $endOfMonth->toDateString())
             ->sum('journal_entries.amount');
 
-        // 2. Calculate Expenses (Debits to Expense accounts)
-        $expenses = DB::table('journal_entries')
-            ->join('accounts', 'journal_entries.debit_account_id', '=', 'accounts.id')
-            ->where('accounts.group', AccountGroup::Expenses->value)
-            ->whereBetween('journal_entries.date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
-            ->sum('journal_entries.amount');
+        // 1. Revenue net of what was reversed, discounted or refunded (credits − debits)
+        $revenue = round($movement(AccountGroup::Revenues, 'credit_account_id') - $movement(AccountGroup::Revenues, 'debit_account_id'), 2);
+
+        // 2. Expenses net of what was reversed (debits − credits)
+        $expenses = round($movement(AccountGroup::Expenses, 'debit_account_id') - $movement(AccountGroup::Expenses, 'credit_account_id'), 2);
 
         // 3. Calculate Doctor Claims (Payments recorded in this period)
         $drClaims = DoctorPayment::whereBetween('paid_at', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
             ->sum('amount');
 
-        $net = (float) $revenue - (float) $expenses;
+        $net = round($revenue - $expenses, 2);
 
         return [
             'month' => $monthPeriod,
-            'total_revenue' => (float) $revenue,
-            'total_expenses' => (float) $expenses,
+            'total_revenue' => $revenue,
+            'total_expenses' => $expenses,
             'total_doctor_claims' => (float) $drClaims,
             'net_surplus_deficit' => $net,
             'is_locked' => $this->isLocked($monthPeriod),
@@ -88,5 +88,49 @@ class MonthlySettlementService
         $period = Carbon::parse($date)->format('Y-m');
 
         return $this->isLocked($period);
+    }
+
+    /**
+     * The date an automatic entry belonging to $date is posted on: the date
+     * itself, or — when its month is closed — today, or the start of the
+     * first open month after today.
+     */
+    public function openPostingDate(string $date): string
+    {
+        if (! $this->isDateLocked($date)) {
+            return $date;
+        }
+
+        $openDate = today();
+
+        while ($this->isLocked($openDate->format('Y-m'))) {
+            $openDate = $openDate->startOfMonth()->addMonthNoOverflow();
+        }
+
+        return $openDate->toDateString();
+    }
+
+    /**
+     * Whether an entry sits on another day than the one it belongs to. An
+     * entry of a closed month is where openPostingDate() put it, or was
+     * there before the month closed: either way it stays.
+     */
+    public function isMisdated(string $entryDate, string $expectedDate): bool
+    {
+        return $entryDate !== $expectedDate && ! $this->isDateLocked($expectedDate);
+    }
+
+    /**
+     * Refuse a date the user typed themselves inside a closed month.
+     *
+     * @throws ValidationException
+     */
+    public function assertDateOpen(string $date, string $field = 'date'): void
+    {
+        if ($this->isDateLocked($date)) {
+            throw ValidationException::withMessages([
+                $field => 'شهر '.Carbon::parse($date)->format('Y-m').' مقفل — سجّل الحركة بتاريخ شهر مفتوح.',
+            ]);
+        }
     }
 }

@@ -12,6 +12,7 @@ use Modules\HR\Providers\HRServiceProvider;
 use Modules\Insurance\Providers\InsuranceServiceProvider;
 use Modules\Inventory\Providers\InventoryServiceProvider;
 use Modules\Labs\Providers\LabsServiceProvider;
+use Modules\MedicalRecord\Providers\MedicalRecordServiceProvider;
 use Modules\Reporting\Providers\ReportingServiceProvider;
 use Modules\Surgery\Providers\SurgeryServiceProvider;
 
@@ -32,4 +33,5 @@ return [
     LabsServiceProvider::class,
     InsuranceServiceProvider::class,
     HRServiceProvider::class,
+    MedicalRecordServiceProvider::class,
 ];

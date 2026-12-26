@@ -52,11 +52,13 @@ const flatBeds = computed<FlatBed[]>(() => {
             result.push({ ...bed, displayNumber: seq++ });
         });
     });
+
     return result;
 });
 
 const selectedDisplayNumber = computed(() => {
     const found = flatBeds.value.find((b) => String(b.id) === props.modelValue);
+
     return found?.displayNumber ?? null;
 });
 
