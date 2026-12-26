@@ -11,6 +11,8 @@ use Modules\Admin\Services\ActivityLogService;
 use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
+use Modules\Inventory\Models\StockMovement;
+use Throwable;
 
 class CreateItemSalesInvoiceAction
 {
@@ -66,6 +68,9 @@ class CreateItemSalesInvoiceAction
                 ]);
             }
 
+            // The stock tables don't roll back: a sale that can't be posted is refused before any stock moves.
+            $this->autoPost->ensurePostable(new ItemSalesInvoice($data), array_column($lines->all(), 'item_id'));
+
             $invoice = ItemSalesInvoice::create([
                 ...$data,
                 'invoice_no' => $this->generateInvoiceNo(),
@@ -99,7 +104,13 @@ class CreateItemSalesInvoiceAction
                 );
             }
 
-            $this->autoPost->execute($invoice->load('items'));
+            try {
+                $this->autoPost->execute($invoice->load('items'));
+            } catch (Throwable $e) {
+                $this->undo($invoice);
+
+                throw $e;
+            }
 
             $this->activityLogService->log(
                 action: 'create',
@@ -110,6 +121,24 @@ class CreateItemSalesInvoiceAction
 
             return $invoice;
         });
+    }
+
+    /**
+     * The sale could not be posted: on tables that don't roll back, put its
+     * stock back and take out what it wrote. (On tables that do, the
+     * transaction undoes all of it anyway.)
+     */
+    private function undo(ItemSalesInvoice $invoice): void
+    {
+        $this->autoPost->reverse($invoice);
+
+        foreach ($invoice->items as $line) {
+            InventoryItem::whereKey($line->item_id)->increment('quantity', (float) $line->qty);
+        }
+
+        StockMovement::where('reference_type', $invoice->getMorphClass())->where('reference_id', $invoice->id)->delete();
+        $invoice->items()->delete();
+        $invoice->delete();
     }
 
     /**

@@ -26,14 +26,10 @@ class LedgerService
      */
     public function trialBalance(?string $from = null, ?string $to = null): array
     {
-        $accounts = Account::where('is_active', true)
-            ->moduleEnabled()
-            ->orderBy('code')
-            ->get()
-            ->keyBy('id');
-
         $debitTotals = $this->sumsBySide('debit_account_id', $from, $to);
         $creditTotals = $this->sumsBySide('credit_account_id', $from, $to);
+
+        $accounts = Account::reportable(Account::orderBy('code')->get(), $debitTotals, $creditTotals)->keyBy('id');
 
         $childrenOf = $accounts->groupBy('parent_id');
         $controlIds = $accounts->filter(fn (Account $account) => Subledger::forMasterCode($account->code) !== null)->keys()->all();
@@ -99,7 +95,9 @@ class LedgerService
     }
 
     /**
-     * Account statement: all journal movements for a single account.
+     * Account statement: all journal movements for a single account. With a
+     * start date, the running balance starts from what the account carried
+     * before it (`opening_balance`).
      */
     public function accountStatement(string $accountId, ?string $from = null, ?string $to = null): array
     {
@@ -128,7 +126,8 @@ class LedgerService
 
         $invoiceLines = $this->invoiceLines($rows);
 
-        $runningBalance = 0.0;
+        $openingBalance = $from ? $this->balanceBefore($account, $accountIds, $from) : 0.0;
+        $runningBalance = $openingBalance;
         $statement = $rows->map(function ($row) use (&$runningBalance, $account, $invoiceLines) {
             $debit = (float) $row->debit;
             $credit = (float) $row->credit;
@@ -152,8 +151,26 @@ class LedgerService
 
         return [
             'account' => ['code' => $account->code, 'name' => $account->name],
+            'opening_balance' => round($openingBalance, 2),
             'statement' => $statement->toArray(),
         ];
+    }
+
+    /**
+     * The account's balance, on its natural side, from everything dated before $date.
+     *
+     * @param  array<int, string>  $accountIds
+     */
+    private function balanceBefore(Account $account, array $accountIds, string $date): float
+    {
+        $movements = fn (string $column): float => (float) DB::table('journal_entries')
+            ->whereIn($column, $accountIds)
+            ->whereDate('date', '<', $date)
+            ->sum('amount');
+
+        $debitsLessCredits = $movements('debit_account_id') - $movements('credit_account_id');
+
+        return $account->nature === AccountNature::Debit ? $debitsLessCredits : -$debitsLessCredits;
     }
 
     /**

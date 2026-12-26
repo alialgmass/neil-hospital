@@ -73,7 +73,11 @@ class DailyEntriesCorrectionTest extends TestCase
         $this->assertSame(Account::where('code', '5120')->value('id'), $entry->debit_account_id);
         $this->assertSame(app(SubledgerAccountResolver::class)->forDoctor($doctor->id), $entry->credit_account_id);
         $this->assertSame(0, JournalEntry::where('reference', $booking->file_no)->whereNotNull('reversed_at')->count());
-        $this->assertSame(0, JournalEntry::where('credit_account_id', Account::where('code', '4070')->value('id'))->count());
+
+        // The supplies taken off the share are sold to the doctor: Dr 5120 / Cr 4070.
+        $suppliesSale = JournalEntry::where('credit_account_id', Account::where('code', '4070')->value('id'))->sole();
+        $this->assertEquals(2385.0, (float) $suppliesSale->amount);
+        $this->assertSame(Account::where('code', '5120')->value('id'), $suppliesSale->debit_account_id);
     }
 
     public function test_clinic_booking_collected_at_creation_accrues_the_doctor_share(): void
@@ -122,6 +126,7 @@ class DailyEntriesCorrectionTest extends TestCase
     {
         return JournalEntry::where('reference', $booking->file_no)
             ->where('source', JournalSource::DOCTOR_SHIFT->value)
+            ->where('idempotency_key', 'not like', 'supplies_sale:%')
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id');
     }

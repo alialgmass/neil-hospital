@@ -16,13 +16,13 @@ class RecordDoctorPaymentAction
         private readonly ActivityLogService $activityLogService,
         private readonly AutoPostDoctorPaymentAction $autoPost,
         private readonly SettleDoctorEntitlementsAction $settleDoctorEntitlements,
-        private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
+        private readonly SyncDoctorDebtAction $syncDoctorDebt,
         private readonly DoctorClaimsService $doctorClaimsService,
     ) {}
 
     /**
      * @param  array{doctor_id: string, amount: float|int|string, period_from?: ?string, period_to?: ?string, paid_at: string, method: string, notes?: ?string, request_id?: ?string}  $data
-     * @param  bool  $capAtNetDue  refuse a payout above the period's net due (every payout a person makes)
+     * @param  bool  $capAtNetDue  refuse a payout above what the doctor may be paid (every payout a person makes)
      * @param  bool  $postJournal  false when the cash already left through a treasury voucher's own journal entry
      *
      * @throws ValidationException when the payout is above the period's net due
@@ -62,8 +62,8 @@ class RecordDoctorPaymentAction
             }
             $this->settleDoctorEntitlements->execute($payment);
 
-            // The period's debt is booked now, as it is taken off the dues paid.
-            $this->postDoctorDebtDeduction->execute($payment);
+            // Debts are booked as they arise; one from before that is booked now.
+            $this->syncDoctorDebt->executeForPeriod($payment);
 
             $this->activityLogService->log(
                 action: 'payment',
@@ -94,7 +94,7 @@ class RecordDoctorPaymentAction
             ]);
         }
 
-        if ($this->postDoctorDebtDeduction->unpostedDebt($doctor->id, $data['period_from'], $data['period_to']) <= 0) {
+        if ($this->syncDoctorDebt->unpostedDebt($doctor->id, $data['period_from'], $data['period_to']) <= 0) {
             throw ValidationException::withMessages([
                 'amount' => 'لا توجد مديونية غير مرحّلة لهذه الفترة — المبلغ يجب أن يكون أكبر من صفر.',
             ]);
@@ -102,8 +102,9 @@ class RecordDoctorPaymentAction
     }
 
     /**
-     * A doctor is never paid more than the period's net due — it blocks both
-     * an overpayment and the same payout recorded twice.
+     * A doctor is never paid more than the period's net due, nor more than
+     * they are owed overall — it blocks an overpayment, the same payout
+     * recorded twice, and a payout while an older debt is still standing.
      *
      * @param  array<string, mixed>  $data
      *
@@ -111,16 +112,20 @@ class RecordDoctorPaymentAction
      */
     private function ensureWithinNetDue(Doctor $doctor, array $data): void
     {
-        $netDue = (float) $this->doctorClaimsService->calculateClaims(
+        $limits = $this->doctorClaimsService->payable(
             $doctor->id,
             $data['period_from'] ?? null,
             $data['period_to'] ?? null,
-        )['net_due'];
+        );
 
-        if (round((float) $data['amount'], 2) > round($netDue, 2)) {
-            throw ValidationException::withMessages([
-                'amount' => 'المبلغ أكبر من صافي المستحق للطبيب عن الفترة ('.number_format($netDue, 2).' ج). لا يمكن صرف أكثر من المستحق.',
-            ]);
+        if (round((float) $data['amount'], 2) <= round($limits['payable'], 2)) {
+            return;
         }
+
+        throw ValidationException::withMessages([
+            'amount' => $limits['overall_net_due'] < $limits['net_due']
+                ? 'المبلغ أكبر من المتاح صرفه للطبيب ('.number_format($limits['payable'], 2).' ج) — صافي الفترة '.number_format($limits['net_due'], 2).' ج، لكن صافي حسابه الكلي '.number_format($limits['overall_net_due'], 2).' ج.'
+                : 'المبلغ أكبر من صافي المستحق للطبيب عن الفترة ('.number_format($limits['payable'], 2).' ج). لا يمكن صرف أكثر من المستحق.',
+        ]);
     }
 }

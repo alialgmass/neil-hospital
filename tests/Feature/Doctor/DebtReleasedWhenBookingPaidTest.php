@@ -119,9 +119,10 @@ class DebtReleasedWhenBookingPaidTest extends TestCase
         $this->assertEquals(0.0, $row['debt_incurred']);
     }
 
-    public function test_a_partial_payment_carries_no_debt(): void
+    public function test_a_partial_payment_covering_the_case_cost_carries_no_debt(): void
     {
         $booking = $this->makeBooking(10000);
+        $booking->surgery()->create(['dept' => 'surgery', 'supply_total' => 3000]);
 
         $this->pay($booking, 4000);
 

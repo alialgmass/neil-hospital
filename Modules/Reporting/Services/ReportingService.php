@@ -6,7 +6,6 @@ use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Admin\Enums\SystemModule;
 use Modules\Admin\Models\ActivityLog;
-use Modules\Booking\Models\Booking;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
@@ -96,21 +95,18 @@ class ReportingService
 
                 // computeDrShare() already nets out any delegated/anesthesia
                 // amount for this booking (see DoctorClaimsService::delegatedTotal()).
-                // A case closed out with nothing collected earns no share and
-                // its debt comes off the period's dues — computed from the
-                // booking as it stands, same rule as the claims statement.
+                // An uncollected case's debt comes off the period's dues —
+                // same figures as the claims statement. A negative claim is
+                // what the doctor owes the hospital.
                 $periodDebt = 0.0;
                 $doctorClaim = (float) $doctorBookings->sum(function ($booking) use ($doctor, &$periodDebt) {
-                    if ($this->doctorClaimsService->isWrittenOff($booking)) {
-                        $periodDebt += $this->doctorClaimsService->debtForZeroPayment(Booking::findOrFail($booking->id));
+                    $figures = $this->doctorClaimsService->caseFigures($doctor, $booking);
+                    $periodDebt += $figures['debt'];
 
-                        return 0.0;
-                    }
-
-                    return round($this->doctorClaimsService->computeDrShare($doctor, $booking), 2);
+                    return $figures['share'];
                 });
 
-                $doctorClaim = max(0.0, $doctorClaim - $periodDebt);
+                $doctorClaim -= $periodDebt;
 
                 return (object) [
                     'doctor_id' => $doctor->id,

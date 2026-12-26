@@ -5,6 +5,8 @@ namespace Modules\Accounting\Actions;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
+use Modules\Accounting\Exceptions\AccountingException;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
@@ -79,6 +81,41 @@ class AutoPostItemSaleAction
                 'cost_center' => $costCenter,
             ]);
         }
+    }
+
+    /**
+     * Refuse a sale whose accounts can't be posted to, before anything is saved.
+     *
+     * @param  list<string>  $itemIds
+     *
+     * @throws AccountingException
+     */
+    public function ensurePostable(ItemSalesInvoice $invoice, array $itemIds): void
+    {
+        $codes = InventoryItem::findMany($itemIds, ['id', 'category'])
+            ->map(fn (InventoryItem $item): AccountCode => AccountCode::consumptionCostCode($invoice->department, $item->category))
+            ->push($this->debitAccountCode($invoice->pay_method), AccountCode::SUPPLIES_REVENUE, AccountCode::INVENTORY);
+
+        foreach ($codes as $code) {
+            $this->accountResolver->mustBePostableAndActive($this->accountResolver->id($code));
+        }
+    }
+
+    /** Reverse whatever part of the sale was posted. */
+    public function reverse(ItemSalesInvoice $invoice): void
+    {
+        JournalEntry::where('source', JournalSource::ITEM_SALE)
+            ->where('reference', $invoice->invoice_no)
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->get()
+            ->each(fn (JournalEntry $entry) => $this->journalService->reverse(
+                entry: $entry,
+                reversalSource: JournalSource::REVERSAL,
+                reference: $invoice->invoice_no,
+                description: "عكس فاتورة بيع لم تكتمل: {$invoice->invoice_no}",
+                date: $entry->date->toDateString(),
+            ));
     }
 
     /**

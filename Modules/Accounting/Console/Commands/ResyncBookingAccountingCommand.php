@@ -5,6 +5,7 @@ namespace Modules\Accounting\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
+use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Enums\Subledger;
@@ -17,6 +18,7 @@ use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
 use Throwable;
 
@@ -41,15 +43,17 @@ class ResyncBookingAccountingCommand extends Command
     public function handle(
         ResyncBookingAccountingAction $resync,
         SyncBookingDoctorDuesAction $syncDoctorDues,
+        SyncDoctorDebtAction $syncDoctorDebt,
+        AutoPostBookingPaymentAction $autoPostBookingPayment,
         JournalService $journalService,
     ): int {
         $isDryRun = (bool) $this->option('dry-run');
         $drifts = [];
         $failures = 0;
 
-        $this->bookingsToResync()->chunkById(200, function ($bookings) use ($isDryRun, $resync, $syncDoctorDues, &$drifts, &$failures): void {
+        $this->bookingsToResync()->chunkById(200, function ($bookings) use ($isDryRun, $resync, $syncDoctorDues, $syncDoctorDebt, $autoPostBookingPayment, &$drifts, &$failures): void {
             foreach ($bookings as $booking) {
-                $drift = $this->drift($booking, $syncDoctorDues);
+                $drift = $this->drift($booking, $syncDoctorDues, $syncDoctorDebt, $autoPostBookingPayment);
 
                 if ($drift !== null) {
                     $drifts[] = $drift;
@@ -71,7 +75,7 @@ class ResyncBookingAccountingCommand extends Command
         });
 
         $this->table(
-            ['ملف', 'إيراد مرحّل', 'المحصّل', 'مستحقات مرحّلة', 'المستحقات الصحيحة'],
+            ['ملف', 'إيراد مرحّل', 'المحصّل', 'مستحقات مرحّلة', 'المستحقات الصحيحة', 'دين مرحّل', 'الدين الصحيح', 'مستلزمات 4070', 'الصحيح', 'حساب إيراد خاطئ'],
             $drifts,
         );
         $this->info(($isDryRun ? 'سيتم تعديل ' : 'تم تعديل ').count($drifts).' حجز.');
@@ -91,8 +95,10 @@ class ResyncBookingAccountingCommand extends Command
     }
 
     /**
-     * Non-cancelled bookings that already carry revenue or dues entries.
-     * Bookings never posted (historical imports) are not back-posted.
+     * Non-cancelled bookings that already carry revenue or dues entries, and
+     * the cases closed out with nothing collected (their cost is the doctor's
+     * debt). Other bookings never posted (historical imports) are not
+     * back-posted.
      *
      * @return Builder<Booking>
      */
@@ -107,7 +113,12 @@ class ResyncBookingAccountingCommand extends Command
         return Booking::query()
             ->where('status', '!=', CancelledState::$name)
             ->when($this->option('file'), fn (Builder $query, string $fileNo) => $query->where('file_no', $fileNo))
-            ->whereIn('file_no', $postedFileNos)
+            ->where(fn (Builder $query) => $query
+                ->whereIn('file_no', $postedFileNos)
+                ->orWhere(fn (Builder $writtenOff) => $writtenOff
+                    ->where('pay_status', PayStatus::Paid->value)
+                    ->where('paid_amount', '<=', 0)
+                    ->whereNotNull('doctor_id')))
             ->orderBy('visit_date')
             ->orderBy('created_at');
     }
@@ -118,8 +129,12 @@ class ResyncBookingAccountingCommand extends Command
      *
      * @return array<int, string>|null
      */
-    private function drift(Booking $booking, SyncBookingDoctorDuesAction $syncDoctorDues): ?array
-    {
+    private function drift(
+        Booking $booking,
+        SyncBookingDoctorDuesAction $syncDoctorDues,
+        SyncDoctorDebtAction $syncDoctorDebt,
+        AutoPostBookingPaymentAction $autoPostBookingPayment,
+    ): ?array {
         $postedRevenue = $this->postedRevenue($booking);
         $paid = round((float) $booking->paid_amount, 2);
         $revenueDrifts = $postedRevenue !== null && $booking->pay_method !== PayMethod::Insurance && $postedRevenue !== $paid;
@@ -127,7 +142,12 @@ class ResyncBookingAccountingCommand extends Command
         $dues = $syncDoctorDues->preview($booking);
         $duesDrifts = $dues !== null && ($dues['posted'] > 0 || $postedRevenue !== null) && ($dues['posted'] !== $dues['target'] || $dues['misposted']);
 
-        if (! $revenueDrifts && ! $duesDrifts) {
+        $debt = $syncDoctorDebt->preview($booking);
+        $debtDrifts = $debt['posted'] !== $debt['target'];
+        $suppliesDrift = $dues !== null && $dues['supplies_posted'] !== $dues['supplies_target'];
+        $isRevenueMisposted = $postedRevenue !== null && $autoPostBookingPayment->mispostedEntries($booking)->isNotEmpty();
+
+        if (! $revenueDrifts && ! $duesDrifts && ! $debtDrifts && ! $suppliesDrift && ! $isRevenueMisposted) {
             return null;
         }
 
@@ -137,6 +157,11 @@ class ResyncBookingAccountingCommand extends Command
             (string) $paid,
             $dues === null ? '—' : (string) $dues['posted'],
             $dues === null ? '—' : (string) $dues['target'],
+            (string) $debt['posted'],
+            (string) $debt['target'],
+            $dues === null ? '—' : (string) $dues['supplies_posted'],
+            $dues === null ? '—' : (string) $dues['supplies_target'],
+            $isRevenueMisposted ? 'نعم' : '',
         ];
     }
 

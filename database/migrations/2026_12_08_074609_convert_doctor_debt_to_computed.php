@@ -6,13 +6,13 @@ use Illuminate\Support\Facades\Log;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
-use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Models\DoctorPayment;
 
 /**
  * Doctor debt is no longer stored — it is computed per period from the
  * period's cases closed out with nothing collected (DoctorClaimsService), and
- * booked only when the doctor is paid (PostDoctorDebtDeductionAction). So a
+ * booked only when the doctor is paid (SyncDoctorDebtAction). So a
  * cancelled, deleted or edited booking can never leave debt behind.
  *
  * 1. The debt booked when cases were written off (doctor_debt:* entries) is
@@ -68,7 +68,7 @@ return new class extends Migration
 
     private function bookDeductionsOfPastPayouts(): void
     {
-        $deduction = app(PostDoctorDebtDeductionAction::class);
+        $deduction = app(SyncDoctorDebtAction::class);
 
         DoctorPayment::query()
             ->orderBy('paid_at')
@@ -76,7 +76,7 @@ return new class extends Migration
             ->get()
             ->each(function (DoctorPayment $payment) use ($deduction): void {
                 try {
-                    DB::transaction(fn () => $deduction->execute($payment));
+                    DB::transaction(fn () => $deduction->executeForPeriod($payment));
                 } catch (Throwable $e) {
                     Log::warning("convert doctor debt: deduction for payment {$payment->id} failed — {$e->getMessage()}");
                 }

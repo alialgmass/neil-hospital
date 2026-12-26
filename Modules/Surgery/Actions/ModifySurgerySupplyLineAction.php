@@ -9,6 +9,7 @@ use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\StockPermit;
 use Modules\Surgery\Models\Surgery;
@@ -34,6 +35,7 @@ class ModifySurgerySupplyLineAction
     public function __construct(
         private readonly JournalService $journalService,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
+        private readonly SyncDoctorDebtAction $syncDoctorDebt,
         private readonly ActivityLogService $activityLog,
         private readonly IssueCaseSuppliesPermitAction $issuePermit,
     ) {}
@@ -164,7 +166,11 @@ class ModifySurgerySupplyLineAction
         // doctor's debt, which must follow the edited supply total too.
         if ($hasPostedDues || (float) $booking->paid_amount <= 0) {
             $this->syncBookingDoctorDues->execute($booking);
+
+            return;
         }
+
+        $this->syncDoctorDebt->execute($booking);
     }
 
     /**

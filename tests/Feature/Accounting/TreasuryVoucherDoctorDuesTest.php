@@ -120,25 +120,38 @@ class TreasuryVoucherDoctorDuesTest extends TestCase
         $this->assertEqualsWithDelta($this->balanceOf('1010'), (float) app(TreasuryService::class)->balance()['balance'], 0.01);
     }
 
-    public function test_a_voucher_above_the_dues_deducts_only_the_dues_and_leaves_an_advance(): void
+    public function test_a_voucher_above_the_dues_is_refused_and_leaves_nothing(): void
     {
         $this->bookPaidCase();
-        $payableCode = Account::findOrFail($this->doctorAccountId())->code;
 
-        $this->voucher(300)->assertSessionHasNoErrors();
-
-        $this->assertEquals(200.0, (float) DoctorPayment::sole()->amount);
-        $this->assertEquals(0.0, $this->netDue());
-        // 200 due − 300 paid: the doctor's payable holds a 100 advance.
-        $this->assertEqualsWithDelta(-100.0, $this->balanceOf($payableCode), 0.01);
-    }
-
-    public function test_a_voucher_with_no_dues_posts_as_before(): void
-    {
-        $this->voucher(100)->assertSessionHasNoErrors();
+        $this->voucher(300)->assertSessionHasErrors('amount');
 
         $this->assertSame(0, DoctorPayment::count());
-        $this->assertSame(1, JournalEntry::where('source', 'treasury_manual')->count());
+        $this->assertSame(0, TreasuryEntry::where('source', 'manual')->count());
+        $this->assertSame(0, JournalEntry::where('source', 'treasury_manual')->count());
+        $this->assertEquals(200.0, $this->netDue());
+    }
+
+    public function test_a_voucher_with_no_dues_is_refused(): void
+    {
+        $this->voucher(100)->assertSessionHasErrors('amount');
+
+        $this->assertSame(0, JournalEntry::where('source', 'treasury_manual')->count());
+    }
+
+    public function test_editing_a_voucher_above_the_dues_leaves_the_original_standing(): void
+    {
+        $this->bookPaidCase();
+        $this->voucher(150)->assertSessionHasNoErrors();
+
+        $this->actingAs($this->user)->put("/treasury/{$this->voucherEntry()->id}", [
+            'type' => 'out', 'description' => 'سلفة', 'amount' => 250, 'date' => today()->toDateString(),
+            'account_id' => $this->doctorAccountId(),
+        ])->assertSessionHasErrors('amount');
+
+        $this->assertEquals(150.0, (float) DoctorPayment::sole()->amount);
+        $this->assertNull($this->voucherEntry()->reversed_at);
+        $this->assertEquals(50.0, $this->netDue());
     }
 
     public function test_a_receipt_or_another_account_does_not_touch_the_dues(): void

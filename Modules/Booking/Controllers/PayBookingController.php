@@ -116,9 +116,8 @@ class PayBookingController extends Controller
             $doctor = Doctor::find($booking->doctor_id);
 
             if ($doctor) {
-                // Dues are posted in full: a doctor's debt is computed per
-                // period and deducted when their dues are paid out
-                // (PostDoctorDebtDeductionAction), never netted off here.
+                // Dues are posted in full: the doctor's debt has its own
+                // entry (SyncDoctorDebtAction), never netted off here.
                 $drShare = $this->shareForThisPayment($doctor, $booking, $newPaidTotal);
 
                 // Surgery: accrued once, net of supplies, on completion
@@ -139,6 +138,9 @@ class PayBookingController extends Controller
 
         $this->postDelegatedDues->execute($booking, $isFirstPayment, $newPaidTotal);
 
+        // What is still uncollected is on the doctor (SyncDoctorDebtAction).
+        $this->syncBookingDoctorDues->execute($booking->fresh());
+
         return back()->with('success', "تم تسجيل دفعة {$paymentAmount} ج بنجاح.");
     }
 
@@ -146,7 +148,7 @@ class PayBookingController extends Controller
      * Explicitly record that nothing will be collected on this booking: the
      * booking closes out (pay_status → paid, nothing owed by the patient
      * anymore) and, for direct-pay methods, the cost the booking assigns
-     * to the doctor (see DoctorClaimsService::debtForZeroPayment()) becomes
+     * to the doctor (see DoctorClaimsService::uncollectedCost()) becomes
      * debt on the doctor instead — same rule
      * as an unpaid cash booking at creation, just triggered from the pay
      * screen. Third-party bookings (insurance/contract) never incur this
@@ -163,17 +165,13 @@ class PayBookingController extends Controller
             return back()->with('error', 'لا يمكن تسجيل دفعة صفر — الحجز مسدد بالفعل.');
         }
 
-        // Nothing is recorded for the doctor here: a written-off case's debt
-        // is computed from the booking in its period's claims
-        // (DoctorClaimsService::isWrittenOff()), so cancelling or editing the
-        // booking later moves it with it.
         $booking->update([
             'pay_method' => $payMethod,
             'pay_status' => PayStatus::Paid,
         ]);
 
-        // Dues accrued on earlier instalments no longer stand: the case
-        // earns the doctor nothing.
+        // Books the debt on the doctor's account (SyncDoctorDebtAction);
+        // cancelling or editing the booking later moves it.
         $this->syncBookingDoctorDues->execute($booking->fresh());
 
         return back()->with('success', 'تم تسجيل الحجز كغير محصَّل — أصبح المبلغ ديناً على الطبيب.');

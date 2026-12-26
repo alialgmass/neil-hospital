@@ -13,8 +13,8 @@ use Modules\Accounting\Models\TreasuryEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Actions\CancelDoctorPaymentAction;
-use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\Doctor;
@@ -35,7 +35,7 @@ use Tests\TestCase;
  *
  * The development-fund fee is never put on the doctor (it comes out of the
  * center's revenue). The debt is never stored: it is computed from the
- * period's cases, and booked only when the period is paid out — Dr the
+ * period's cases, and booked as soon as it arises — Dr the
  * doctor's payable / Cr 4070 for supplies, the booking's revenue for the
  * center share.
  */
@@ -218,8 +218,8 @@ class DoctorZeroPaymentDebtTest extends TestCase
         $this->assertEquals(6800.0, $this->periodDebt());
     }
 
-    /** Only a case the patient paid nothing for is debt — a partly collected one is not. */
-    public function test_a_partly_collected_case_closed_out_carries_no_debt(): void
+    /** What was collected comes off the case's cost; the rest stays on the doctor. */
+    public function test_a_partly_collected_case_closed_out_owes_the_rest_of_its_cost(): void
     {
         $booking = $this->createBooking('lasik', $this->lasikService, 5000);
         // Partly collected already: 1000 of the hospital's 4000 cut arrived.
@@ -229,7 +229,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'paid_amount' => 0, 'pay_method' => 'cash',
         ])->assertRedirect();
 
-        $this->assertEquals(0.0, $this->periodDebt());
+        $this->assertEquals(3000.0, $this->periodDebt());
     }
 
     public function test_clinic_keeps_the_legacy_outstanding_less_dev_fee_rule(): void
@@ -284,7 +284,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
         ])->assertRedirect();
 
         $this->assertEquals(1525.0, $this->periodDebt());
-        $this->assertSame(0.0, $this->ledgerDebt($booking, '4070'), 'nothing is booked before the payout');
+        $this->assertSame(1525.0, $this->ledgerDebt($booking, '4070'), 'booked as soon as it arises');
 
         $this->earnDues(2000);
         $this->payOutPeriod();
@@ -350,7 +350,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
         $this->assertEquals(1525.0, $this->periodDebt());
     }
 
-    /** The period's debt comes off its dues, capped at the dues — it never carries over. */
+    /** The period's debt comes off its dues; what is above them is owed to the hospital. */
     public function test_debt_is_deducted_from_the_period_dues(): void
     {
         $clinic = Service::create(['name' => 'كشف', 'dept' => 'clinic', 'price' => 1000, 'dev_treasury_fee' => 0]);
@@ -373,12 +373,9 @@ class DoctorZeroPaymentDebtTest extends TestCase
 
         $claims = app(DoctorClaimsService::class)->calculateClaims($this->doctor->id, null, null);
         $this->assertEquals(500.0, $claims['gross_claims']);
-        $this->assertEquals(500.0, $claims['debt_deducted']);
-        $this->assertEquals(0.0, $claims['net_due']);
-
-        // Only what the dues covered is booked.
-        $this->payOutPeriod();
-        $this->assertSame(500.0, $this->ledgerDebt($writtenOff, '4050'));
+        $this->assertEquals(550.0, $claims['debt_deducted']);
+        $this->assertEquals(-50.0, $claims['net_due']);
+        $this->assertSame(550.0, $this->ledgerDebt($writtenOff, '4050'));
     }
 
     /** The debt follows the booking: cancelling a written-off case clears it. */
@@ -454,28 +451,34 @@ class DoctorZeroPaymentDebtTest extends TestCase
         ], capAtNetDue: true);
     }
 
-    /** The debt ate the whole dues (net due 0): a zero payout books it, with no cash leaving. */
-    public function test_zero_payout_books_debt_that_ate_the_whole_dues(): void
+    /** A case written off before debts were booked as they arise has no entry of its own. */
+    private function forgetDebtEntry(Booking $booking): void
+    {
+        JournalEntry::where('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.":{$booking->file_no}:%")->delete();
+    }
+
+    /** An old unposted debt above the dues: a zero payout books it, with no cash leaving. */
+    public function test_zero_payout_books_an_old_debt_that_was_never_posted(): void
     {
         $this->earnDues(400);
         $booking = $this->writeOffLaserCase(650);
+        $this->forgetDebtEntry($booking);
 
         $claims = app(DoctorClaimsService::class)->calculateClaims($this->doctor->id, '2026-05-01', '2026-05-31');
-        $this->assertEquals(0.0, $claims['net_due']);
-        $this->assertEquals(400.0, app(PostDoctorDebtDeductionAction::class)->unpostedDebt($this->doctor->id, '2026-05-01', '2026-05-31'));
+        $this->assertEquals(-250.0, $claims['net_due']);
+        $this->assertEquals(650.0, app(SyncDoctorDebtAction::class)->unpostedDebt($this->doctor->id, '2026-05-01', '2026-05-31'));
 
         $this->zeroPayout();
 
-        $this->assertSame(400.0, $this->ledgerDebt($booking, '4050'));
+        $this->assertSame(650.0, $this->ledgerDebt($booking, '4050'));
         $this->assertSame(0, TreasuryEntry::where('source', 'doctor_payment')->count());
-        $this->assertEquals(0.0, app(PostDoctorDebtDeductionAction::class)->unpostedDebt($this->doctor->id, '2026-05-01', '2026-05-31'));
+        $this->assertEquals(0.0, app(SyncDoctorDebtAction::class)->unpostedDebt($this->doctor->id, '2026-05-01', '2026-05-31'));
     }
 
     public function test_zero_payout_is_refused_once_the_debt_is_posted(): void
     {
         $this->earnDues(400);
         $this->writeOffLaserCase(650);
-        $this->zeroPayout();
 
         $this->expectException(ValidationException::class);
         $this->zeroPayout();
@@ -498,16 +501,17 @@ class DoctorZeroPaymentDebtTest extends TestCase
         $this->zeroPayout(['period_from' => null, 'period_to' => null]);
     }
 
-    public function test_cancelling_the_zero_payout_releases_the_debt(): void
+    public function test_cancelling_a_payout_keeps_the_debt_on_its_case(): void
     {
         $this->earnDues(400);
         $booking = $this->writeOffLaserCase(650);
+        $this->forgetDebtEntry($booking);
         $this->zeroPayout();
 
         $payment = DoctorPayment::where('doctor_id', $this->doctor->id)->firstOrFail();
         app(CancelDoctorPaymentAction::class)->execute($payment);
 
-        $this->assertSame(0.0, $this->ledgerDebt($booking, '4050'));
+        $this->assertSame(650.0, $this->ledgerDebt($booking, '4050'));
     }
 
     public function test_claims_screen_offers_the_settlement_and_pay_endpoint_accepts_zero(): void
@@ -517,10 +521,14 @@ class DoctorZeroPaymentDebtTest extends TestCase
         }
         $this->earnDues(400);
         $booking = $this->writeOffLaserCase(650);
+        $this->forgetDebtEntry($booking);
 
         $this->actingAs($this->user)
             ->get('/dr-claims/calculate?doctor_id='.$this->doctor->id.'&from=2026-05-01&to=2026-05-31')
-            ->assertInertia(fn (Assert $page) => $page->where('claims.unposted_debt', 400));
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('claims.unposted_debt', 650)
+                ->where('claims.net_due', -250)
+                ->where('claims.payable', 0));
 
         $this->actingAs($this->user)->post('/dr-claims/pay', [
             'doctor_id' => $this->doctor->id,
@@ -531,7 +539,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
             'method' => 'cash',
         ])->assertSessionHasNoErrors();
 
-        $this->assertSame(400.0, $this->ledgerDebt($booking, '4050'));
+        $this->assertSame(650.0, $this->ledgerDebt($booking, '4050'));
     }
 
     /** A collected clinic case earning the doctor $dues (fee switched to 100%). */
@@ -565,7 +573,7 @@ class DoctorZeroPaymentDebtTest extends TestCase
     private function ledgerDebt(Booking $booking, string $creditCode): float
     {
         return round((float) JournalEntry::where('reference', $booking->file_no)
-            ->where('idempotency_key', 'like', PostDoctorDebtDeductionAction::KEY_PREFIX.":{$booking->file_no}:%")
+            ->where('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.":{$booking->file_no}:%")
             ->where('credit_account_id', Account::where('code', $creditCode)->value('id'))
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id')

@@ -10,6 +10,7 @@ use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
+use Modules\Inventory\Enums\PurchasePayMethod;
 use Modules\Inventory\Models\PurchaseInvoice;
 
 class AutoPostPurchaseReturnAction
@@ -24,7 +25,7 @@ class AutoPostPurchaseReturnAction
      * Post when goods are returned to a supplier against a purchase invoice.
      *
      * If the original invoice was credit-purchased: Dr supplier sub-ledger (2301–2399) / Cr 1051 (Inventory)
-     * If the original invoice was cash-purchased:    Dr 1010 (Cash)                     / Cr 1051 (Inventory)
+     * If the original invoice was paid in full:      Dr 1010 / 1020 (as it was paid)     / Cr 1051 (Inventory)
      */
     public function execute(PurchaseInvoice $invoice, float $returnTotal): void
     {
@@ -34,10 +35,11 @@ class AutoPostPurchaseReturnAction
 
         $inventoryId = $this->accountResolver->id(AccountCode::INVENTORY);
 
-        $isCash = (float) $invoice->paid_amount >= (float) $invoice->total;
+        $isBank = $invoice->pay_method === PurchasePayMethod::Bank;
+        $isRefunded = ! $invoice->supplier_id || (float) $invoice->paid_amount >= (float) $invoice->total;
         // A credit invoice always has a supplier (enforced when it was posted).
-        $debitId = $isCash || ! $invoice->supplier_id
-            ? $this->accountResolver->id(AccountCode::CASH)
+        $debitId = $isRefunded
+            ? $this->accountResolver->id($isBank ? AccountCode::BANK : AccountCode::CASH)
             : $this->subledgers->forSupplier($invoice->supplier_id);
 
         $supplierName = DB::table('suppliers')->where('id', $invoice->supplier_id)->value('name') ?? 'مورد';
@@ -49,7 +51,11 @@ class AutoPostPurchaseReturnAction
                 'المورد' => $supplierName,
                 'قيمة المرتجع' => JournalNarration::money($returnTotal),
                 'إجمالي الفاتورة' => JournalNarration::money($invoice->total),
-                'التسوية' => $debitId === $this->accountResolver->id(AccountCode::CASH) ? 'استرداد نقدي' : 'خصم من حساب المورد',
+                'التسوية' => match (true) {
+                    ! $isRefunded => 'خصم من حساب المورد',
+                    $isBank => 'استرداد بنكي',
+                    default => 'استرداد نقدي',
+                },
             ]),
             'debit_account_id' => $debitId,
             'credit_account_id' => $inventoryId,

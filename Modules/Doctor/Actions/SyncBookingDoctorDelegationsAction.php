@@ -4,6 +4,7 @@ namespace Modules\Doctor\Actions;
 
 use Illuminate\Validation\ValidationException;
 use Modules\Booking\Models\Booking;
+use Modules\Booking\Observers\BookingAccountingObserver;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\BookingDoctorDelegation;
 
@@ -68,6 +69,9 @@ class SyncBookingDoctorDelegationsAction
                 'status' => DelegationStatus::Pending,
             ]);
         }
+
+        // The fees are part of the doctor's share and debt on the case.
+        BookingAccountingObserver::scheduleResync($booking->id);
     }
 
     /**

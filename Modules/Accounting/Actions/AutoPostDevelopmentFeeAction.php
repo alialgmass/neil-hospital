@@ -11,6 +11,7 @@ use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\BookingRevenueAccount;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
+use Modules\Accounting\Services\MonthlySettlementService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
@@ -45,6 +46,7 @@ class AutoPostDevelopmentFeeAction
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
         private readonly BookingRevenueAccount $bookingRevenueAccount,
+        private readonly MonthlySettlementService $monthlySettlement,
     ) {}
 
     public function execute(Booking $booking): void
@@ -148,10 +150,13 @@ class AutoPostDevelopmentFeeAction
 
     /**
      * Re-align a booking's posted fund entries with its service's current fee
-     * and revenue account (the service was edited). Bookings whose fee was
-     * never posted are left to the normal payment flow.
+     * and revenue account (the service was edited), or with an edited
+     * booking's pay method and visit date. Bookings whose fee was never
+     * posted are left to the normal payment flow.
+     *
+     * @param  bool  $isDateChanged  the edit moved the booking to another visit date
      */
-    public function resync(Booking $booking): void
+    public function resync(Booking $booking, bool $isDateChanged = false): void
     {
         $booking->unsetRelation('service');
 
@@ -170,7 +175,9 @@ class AutoPostDevelopmentFeeAction
 
         $isAligned = $transfers->every(fn (JournalEntry $entry): bool => round((float) $entry->amount, 2) === $fee)
             && $revenueShares->every(fn (JournalEntry $entry): bool => round((float) $entry->amount, 2) === $fee
-                && (string) $entry->debit_account_id === $revenueAccountId);
+                && (string) $entry->debit_account_id === $revenueAccountId)
+            && (! $isDateChanged || ! $transfers->concat($revenueShares)->contains(fn (JournalEntry $entry): bool => $this->monthlySettlement
+                ->isMisdated($entry->date->toDateString(), $booking->visit_date->toDateString())));
 
         if ($isAligned) {
             return;
@@ -182,7 +189,7 @@ class AutoPostDevelopmentFeeAction
                 reversalSource: JournalSource::REVERSAL,
                 reference: $booking->file_no,
                 description: "عكس رسوم خزنة التطوير — تعديل الخدمة: {$booking->file_no}",
-                date: $booking->visit_date->toDateString(),
+                date: $entry->date->toDateString(),
             );
         }
 

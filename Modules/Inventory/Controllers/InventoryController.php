@@ -39,7 +39,8 @@ class InventoryController extends Controller
             'unit' => ['nullable', Rule::enum(ItemUnit::class)],
             'quantity' => ['nullable', 'numeric', 'min:0'],
             'min_quantity' => ['nullable', 'numeric', 'min:0'],
-            'unit_cost' => ['nullable', 'numeric', 'min:0'],
+            // Opening stock without a cost would never reach the ledger.
+            'unit_cost' => ['nullable', Rule::requiredIf($request->float('quantity') > 0), 'numeric', $request->float('quantity') > 0 ? 'min:0.01' : 'min:0'],
             'sell_price' => ['nullable', 'numeric', 'min:0'],
             'supplier_id' => ['nullable', 'exists:suppliers,id'],
             'expiry_date' => ['nullable', 'date'],

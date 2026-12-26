@@ -23,13 +23,10 @@ class BalanceSheetService
 {
     public function get(?string $asOf = null): array
     {
-        $accounts = Account::where('is_active', true)
-            ->moduleEnabled()
-            ->orderBy('code')
-            ->get();
-
         $debitTotals = $this->sumsBySide('debit_account_id', $asOf);
         $creditTotals = $this->sumsBySide('credit_account_id', $asOf);
+
+        $accounts = Account::reportable(Account::orderBy('code')->get(), $debitTotals, $creditTotals);
 
         $controlByChildParent = $accounts
             ->filter(fn (Account $account) => Subledger::forMasterCode($account->code) !== null)

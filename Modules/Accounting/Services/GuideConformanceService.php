@@ -34,6 +34,8 @@ class GuideConformanceService
             'trial_balance' => $this->trialBalanceFoots(),
             'doctor_overpaid' => $this->noDoctorPaidAboveDues(),
             'item_sales' => $this->everyItemSaleHasRevenue(),
+            'item_sales_cost' => $this->everyItemSaleHasCost(),
+            'stock_value' => $this->stockMatchesLedger(),
             'treasury' => $this->treasuryMatchesCashLedger(),
             'review' => $this->linesAwaitingReview(),
         ];
@@ -92,8 +94,8 @@ class GuideConformanceService
 
     /**
      * Stock on hand at cost (quantity × unit cost) against the inventory
-     * accounts' balance (1051–1053). Informational: a gap means the opening
-     * stock or a movement never reached the ledger.
+     * accounts' balance (1051–1053). A gap means the opening stock or a
+     * movement never reached the ledger.
      *
      * @return array{stock_value:float, ledger_balance:float, difference:float}
      */
@@ -119,7 +121,7 @@ class GuideConformanceService
 
         $details = DB::table('accounts')
             ->where('parent_id', $parentId)
-            ->where('balance', '<', -0.009)
+            ->where('balance', '<=', -0.01)
             ->orderBy('code')
             ->get(['code', 'name', 'balance'])
             ->map(fn ($account) => sprintf('%s %s — مدفوع أكثر من المستحق بـ %.2f', $account->code, $account->name, abs((float) $account->balance)))
@@ -165,6 +167,39 @@ class GuideConformanceService
             ->all();
 
         return ['label' => 'كل فاتورة بيع أصناف لها قيد إيراد 4210', 'passed' => $details === [], 'details' => $details];
+    }
+
+    /** Every sold line with a cost posted it (Dr cost / Cr 1051). */
+    private function everyItemSaleHasCost(): array
+    {
+        $posted = DB::table('journal_entries')
+            ->where('idempotency_key', 'like', 'item_sale_cost:%')
+            ->pluck('idempotency_key')
+            ->flip();
+
+        $details = DB::table('item_sales_invoice_items as line')
+            ->join('item_sales_invoices as invoice', 'invoice.id', '=', 'line.invoice_id')
+            ->orderBy('invoice.invoice_no')
+            ->get(['line.id', 'line.invoice_id', 'line.item_name', 'line.qty', 'line.unit_cost', 'invoice.invoice_no'])
+            ->map(fn ($line) => [$line, round((float) $line->qty * (float) $line->unit_cost, 2)])
+            ->reject(fn (array $row) => $row[1] <= 0 || $posted->has("item_sale_cost:{$row[0]->invoice_id}:{$row[0]->id}"))
+            ->map(fn (array $row) => sprintf('%s — %s: تكلفة %.2f بدون قيد', $row[0]->invoice_no, $row[0]->item_name, $row[1]))
+            ->values()
+            ->all();
+
+        return ['label' => 'كل فاتورة بيع أصناف لها قيد تكلفة', 'passed' => $details === [], 'details' => $details];
+    }
+
+    /** Stock on hand at cost equals the inventory accounts, within a pound of rounding. */
+    private function stockMatchesLedger(): array
+    {
+        $stock = $this->stockValueReconciliation();
+
+        $details = abs($stock['difference']) <= 1.0 ? [] : [
+            sprintf('المخزون بالتكلفة %.2f ≠ رصيد حسابات المخزون %.2f (فرق %.2f)', $stock['stock_value'], $stock['ledger_balance'], $stock['difference']),
+        ];
+
+        return ['label' => 'قيمة المخزون الفعلي = رصيد حسابات المخزون (1051–1053)', 'passed' => $details === [], 'details' => $details];
     }
 
     private function chartMatchesGuide(): array

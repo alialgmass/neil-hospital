@@ -28,6 +28,7 @@ class AutoPostPurchaseInvoiceAction
      * Cash purchase:   Dr 1051 (Inventory)  / Cr 1010 (Cash)
      * Bank purchase:   Dr 1051 (Inventory)  / Cr 1020 (Bank)
      * Credit purchase: Dr 1051 (Inventory)  / Cr the supplier's sub-ledger (2301–2399, under 2020)
+     * Partly paid:     the paid part leaves the cash (1010), the rest goes to the supplier.
      */
     public function execute(PurchaseInvoice $invoice): void
     {
@@ -50,15 +51,21 @@ class AutoPostPurchaseInvoiceAction
             ]);
         }
 
-        $creditId = match ($payMethod) {
-            PurchasePayMethod::Cash => $this->accountResolver->id(AccountCode::CASH),
-            PurchasePayMethod::Bank => $this->accountResolver->id(AccountCode::BANK),
-            PurchasePayMethod::Credit => $this->subledgers->forSupplier($invoice->supplier_id),
+        $paid = round(min(max(0.0, (float) $invoice->paid_amount), $total), 2);
+
+        // [credit account, amount, key suffix]
+        $credits = match ($payMethod) {
+            PurchasePayMethod::Cash => [[$this->accountResolver->id(AccountCode::CASH), $total, '']],
+            PurchasePayMethod::Bank => [[$this->accountResolver->id(AccountCode::BANK), $total, '']],
+            PurchasePayMethod::Credit => [
+                [$this->subledgers->forSupplier($invoice->supplier_id), round($total - $paid, 2), ''],
+                [$this->accountResolver->id(AccountCode::CASH), $paid, ':paid'],
+            ],
         };
 
         $supplierName = DB::table('suppliers')->where('id', $invoice->supplier_id)->value('name') ?? 'مورد';
 
-        $this->journalService->record([
+        $entry = [
             'date' => $invoice->invoice_date->toDateString(),
             'description' => JournalNarration::make('فاتورة شراء ('.$payMethod->label().')', [
                 'فاتورة' => $invoice->invoice_no,
@@ -70,12 +77,22 @@ class AutoPostPurchaseInvoiceAction
                 'تاريخ الفاتورة' => $invoice->invoice_date->toDateString(),
             ]),
             'debit_account_id' => $inventoryId,
-            'credit_account_id' => $creditId,
-            'amount' => $total,
             'source' => JournalSource::PURCHASE,
             'reference' => $invoice->invoice_no,
-            'idempotency_key' => "purchase_invoice:{$invoice->id}",
             'cost_center' => CostCenter::Inventory,
-        ]);
+        ];
+
+        foreach ($credits as [$creditId, $amount, $keySuffix]) {
+            if ($amount <= 0) {
+                continue;
+            }
+
+            $this->journalService->record([
+                ...$entry,
+                'credit_account_id' => $creditId,
+                'amount' => $amount,
+                'idempotency_key' => "purchase_invoice:{$invoice->id}{$keySuffix}",
+            ]);
+        }
     }
 }

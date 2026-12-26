@@ -52,6 +52,7 @@ class UpdateBookingAction
             $this->resyncBookingAccounting->execute(
                 $booking,
                 isFirstCollection: $old->pay_status === PayStatus::Unpaid && (float) $booking->paid_amount > 0,
+                previous: $old,
             );
         }
 

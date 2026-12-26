@@ -16,22 +16,19 @@ use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Models\DoctorPayment;
-use Modules\Doctor\Services\DoctorClaimsService;
 
 /**
  * Cancels a payout recorded by mistake (a duplicate, or more than was due):
  * its journal entry is reversed with its original amount (a cash payout's
  * treasury outflow follows the reversal via CashTreasuryMirror), the dues
- * it settled go back to pending, and the period's debt deduction follows
- * what is still paid. The payout stays as history.
+ * it settled go back to pending. The debts of the period stay booked: they
+ * belong to their cases, not to the payout. The payout stays as history.
  */
 class CancelDoctorPaymentAction
 {
     public function __construct(
         private readonly JournalService $journalService,
         private readonly SettleDoctorEntitlementsAction $settleDoctorEntitlements,
-        private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
-        private readonly DoctorClaimsService $doctorClaimsService,
         private readonly ActivityLogService $activityLogService,
     ) {}
 
@@ -82,7 +79,6 @@ class CancelDoctorPaymentAction
             $payment->delete();
 
             $this->resettle($payment->doctor_id);
-            $this->syncDebtDeduction($payment);
 
             $this->activityLogService->log(
                 action: 'cancel_payment',
@@ -113,20 +109,5 @@ class CancelDoctorPaymentAction
         if ($latest !== null) {
             $this->settleDoctorEntitlements->execute($latest);
         }
-    }
-
-    /**
-     * The period's debt is booked at payout: while another payout of the
-     * same period remains it stays, otherwise it is taken back.
-     */
-    private function syncDebtDeduction(DoctorPayment $payment): void
-    {
-        $stillPaid = $this->doctorClaimsService->paymentsForPeriod(
-            $payment->doctor_id,
-            $payment->period_from?->toDateString(),
-            $payment->period_to?->toDateString(),
-        )->exists();
-
-        $this->postDoctorDebtDeduction->execute($payment, release: ! $stillPaid);
     }
 }

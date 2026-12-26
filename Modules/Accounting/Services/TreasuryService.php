@@ -23,6 +23,7 @@ class TreasuryService
         private readonly ReverseTreasuryEntryAction $reverseAction,
         private readonly PostManualTreasuryEntryAction $postManualEntry,
         private readonly ApplyTreasuryVoucherToDoctorDuesAction $applyToDoctorDues,
+        private readonly MonthlySettlementService $monthlySettlement,
     ) {}
 
     public function list(array $filters = [], int $perPage = 30): LengthAwarePaginator
@@ -46,7 +47,7 @@ class TreasuryService
      */
     public function recordManual(array $data): TreasuryEntry
     {
-        $this->assertNotAnUnlinkedDoctorAccount($data['account_id'] ?? null);
+        $this->assertRecordable($data);
 
         return DB::transaction(function () use ($data): TreasuryEntry {
             $entry = $this->record([...$data, 'source' => 'manual']);
@@ -80,6 +81,10 @@ class TreasuryService
     public function update(string $id, array $data): TreasuryEntry
     {
         $entry = $this->assertEditable($id);
+
+        // Everything is checked before the original is reversed: the ledger
+        // tables don't roll back.
+        $this->assertRecordable($data, replacing: $entry);
 
         return DB::transaction(function () use ($entry, $data): TreasuryEntry {
             $this->reverseManual($entry);
@@ -171,6 +176,22 @@ class TreasuryService
         $out = TreasuryEntry::where('type', TreasuryType::Out)->whereDate('date', today())->sum('amount');
 
         return (float) ($in - $out);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  TreasuryEntry|null  $replacing  the voucher being edited
+     *
+     * @throws ValidationException
+     */
+    private function assertRecordable(array $data, ?TreasuryEntry $replacing = null): void
+    {
+        $this->monthlySettlement->assertDateOpen(Carbon::parse($data['date'])->toDateString());
+        $this->assertNotAnUnlinkedDoctorAccount($data['account_id'] ?? null);
+
+        if (! empty($data['account_id']) && TreasuryType::tryFrom((string) $data['type']) === TreasuryType::Out) {
+            $this->applyToDoctorDues->assertWithinDues($data['account_id'], (float) $data['amount'], $replacing);
+        }
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace Modules\Accounting\Actions;
 
 use App\Enums\Department;
+use Illuminate\Database\Eloquent\Collection;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
@@ -11,6 +12,7 @@ use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\BookingRevenueAccount;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
+use Modules\Accounting\Services\MonthlySettlementService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
 
@@ -20,6 +22,7 @@ class AutoPostBookingPaymentAction
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
         private readonly BookingRevenueAccount $bookingRevenueAccount,
+        private readonly MonthlySettlementService $monthlySettlement,
     ) {}
 
     /**
@@ -99,10 +102,17 @@ class AutoPostBookingPaymentAction
      * - Less collected than posted → reverse every live revenue entry
      *   (original amounts/accounts) and repost the new total.
      *
+     * - Posted on the wrong side: an entry on another revenue account than the
+     *   booking's, or — when $previous shows the edit changed them — on the
+     *   former pay method's account or the former visit date, is reversed on
+     *   its own date and reposted where it belongs.
+     *
      * Bookings whose payment was never posted (e.g. historical imports) are
      * left alone so an edit can't suddenly book old cash as today's revenue.
+     *
+     * @param  Booking|null  $previous  the booking as it was before the edit
      */
-    public function syncToPaidAmount(Booking $booking): void
+    public function syncToPaidAmount(Booking $booking, ?Booking $previous = null): void
     {
         if ($booking->pay_method === PayMethod::Insurance) {
             return;
@@ -116,6 +126,8 @@ class AutoPostBookingPaymentAction
         if (! (clone $revenueEntries)->exists()) {
             return;
         }
+
+        $this->moveMispostedEntries($booking, $previous);
 
         $liveEntries = (clone $revenueEntries)->whereNull('reversed_at')->get();
         $posted = round((float) $liveEntries->sum('amount'), 2);
@@ -161,6 +173,80 @@ class AutoPostBookingPaymentAction
             'cost_center' => $this->costCenter($booking->dept),
             'booking_id' => $booking->id,
         ]);
+    }
+
+    /**
+     * The booking's live revenue entries that no longer sit on its revenue
+     * account, pay method or visit date.
+     *
+     * The pay method and the date are only judged against an edit that changed
+     * them: instalments of one booking may have been paid by different
+     * methods, and a price correction is dated on the day it was made.
+     *
+     * @return Collection<int, JournalEntry>
+     */
+    public function mispostedEntries(Booking $booking, ?Booking $previous = null): Collection
+    {
+        if ($booking->pay_method === PayMethod::Insurance) {
+            return new Collection;
+        }
+
+        $creditId = $this->bookingRevenueAccount->idFor($booking);
+        $visitDate = $booking->visit_date->toDateString();
+        $isMethodCorrected = $previous !== null
+            && $this->debitAccountCode($previous) !== $this->debitAccountCode($booking)
+            && (float) $booking->paid_amount <= (float) $previous->paid_amount;
+        $isDateChanged = $previous !== null && $previous->visit_date?->toDateString() !== $visitDate;
+        $formerDebitId = $isMethodCorrected ? $this->accountResolver->id($this->debitAccountCode($previous)) : null;
+
+        return AutoPostDevelopmentFeeAction::excludeFromRevenue(JournalEntry::whereIn('source', [
+            JournalSource::BOOKING->value,
+            JournalSource::AUTO_BOOKING->value,
+        ]))
+            ->where('reference', $booking->file_no)
+            ->whereNull('reversed_at')
+            ->get()
+            ->filter(fn (JournalEntry $entry): bool => $entry->credit_account_id !== $creditId
+                || ($formerDebitId !== null && $entry->debit_account_id === $formerDebitId)
+                || ($isDateChanged && $this->monthlySettlement->isMisdated($entry->date->toDateString(), $visitDate)));
+    }
+
+    private function moveMispostedEntries(Booking $booking, ?Booking $previous): void
+    {
+        $entries = $this->mispostedEntries($booking, $previous);
+
+        if ($entries->isEmpty()) {
+            return;
+        }
+
+        $creditId = $this->bookingRevenueAccount->idFor($booking);
+        $debitId = $this->accountResolver->id($this->debitAccountCode($booking));
+        $formerDebitId = $previous !== null ? $this->accountResolver->id($this->debitAccountCode($previous)) : null;
+        $isDateChanged = $previous !== null && $previous->visit_date?->toDateString() !== $booking->visit_date->toDateString();
+        $isMethodCorrected = $previous !== null && (float) $booking->paid_amount <= (float) $previous->paid_amount;
+
+        foreach ($entries as $entry) {
+            $this->journalService->reverse(
+                entry: $entry,
+                reversalSource: JournalSource::REVERSAL,
+                reference: 'REV-'.$booking->file_no,
+                description: $this->narration('عكس قيد — تعديل بيانات حجز', $booking, (float) $entry->amount),
+                date: $entry->date->toDateString(),
+            );
+
+            $this->journalService->record([
+                'date' => $isDateChanged ? $booking->visit_date->toDateString() : $entry->date->toDateString(),
+                'description' => $this->narration('إيراد حجز (بعد التعديل)', $booking, (float) $entry->amount),
+                'debit_account_id' => $isMethodCorrected && $entry->debit_account_id === $formerDebitId ? $debitId : $entry->debit_account_id,
+                'credit_account_id' => $creditId,
+                'amount' => (float) $entry->amount,
+                'source' => JournalSource::BOOKING,
+                'reference' => $booking->file_no,
+                'idempotency_key' => "booking_payment_moved:{$entry->id}",
+                'cost_center' => $this->costCenter($booking->dept),
+                'booking_id' => $booking->id,
+            ]);
+        }
     }
 
     /**

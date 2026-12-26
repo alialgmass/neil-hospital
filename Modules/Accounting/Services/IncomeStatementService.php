@@ -2,10 +2,10 @@
 
 namespace Modules\Accounting\Services;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\AccountGroup;
-use Modules\Accounting\Enums\AccountNature;
 use Modules\Accounting\Models\Account;
 
 class IncomeStatementService
@@ -18,11 +18,14 @@ class IncomeStatementService
      */
     public function get(?string $from = null, ?string $to = null): array
     {
-        $accounts = Account::where('is_active', true)
-            ->whereIn('group', [AccountGroup::Revenues->value, AccountGroup::Expenses->value])
-            ->moduleEnabled()
-            ->orderBy('code')
-            ->get();
+        $debitTotals = $this->sumsBySide('debit_account_id', $from, $to);
+        $creditTotals = $this->sumsBySide('credit_account_id', $from, $to);
+
+        $accounts = Account::reportable(
+            Account::whereIn('group', [AccountGroup::Revenues->value, AccountGroup::Expenses->value])->orderBy('code')->get(),
+            $debitTotals,
+            $creditTotals,
+        );
 
         $revenues = [];
         $costOfServices = [];
@@ -35,17 +38,8 @@ class IncomeStatementService
         $totalOperating = 0.0;
 
         foreach ($accounts as $account) {
-            $debits = (float) DB::table('journal_entries')
-                ->where('debit_account_id', $account->id)
-                ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
-                ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
-                ->sum('amount');
-
-            $credits = (float) DB::table('journal_entries')
-                ->where('credit_account_id', $account->id)
-                ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
-                ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
-                ->sum('amount');
+            $debits = (float) ($debitTotals[$account->id] ?? 0);
+            $credits = (float) ($creditTotals[$account->id] ?? 0);
 
             $balance = $account->group === AccountGroup::Revenues
                 ? $credits - $debits
@@ -60,8 +54,8 @@ class IncomeStatementService
 
             if ($account->group === AccountGroup::Revenues) {
                 $revenues[] = $row;
-                // Contra-revenue (4910 discounts / 4920 refunds) is debit-nature and reduces revenue.
-                $totalRevenue += $account->nature === AccountNature::Debit ? -$balance : $balance;
+                // Credits − debits: contra-revenue (4910 discounts / 4920 refunds) is already negative here.
+                $totalRevenue += $balance;
             } elseif (in_array($account->code, AccountCode::costOfServiceCodes())) {
                 $costOfServices[] = $row;
                 $totalCost += $balance;
@@ -96,5 +90,16 @@ class IncomeStatementService
             'expenses' => array_merge($costOfServices, $doctorFees, $operatingExpenses),
             'totalExpense' => $totalCost + $totalDoctorFees + $totalOperating,
         ];
+    }
+
+    /** @return Collection<string, float> account id => summed amount */
+    private function sumsBySide(string $column, ?string $from, ?string $to): Collection
+    {
+        return DB::table('journal_entries')
+            ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
+            ->groupBy($column)
+            ->selectRaw("{$column} as account_id, SUM(amount) as total")
+            ->pluck('total', 'account_id');
     }
 }

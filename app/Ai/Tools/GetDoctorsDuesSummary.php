@@ -23,7 +23,7 @@ class GetDoctorsDuesSummary implements RequiresPermission, Tool
 
     public function description(): Stringable|string
     {
-        return 'All active doctors\' dues (مستحقات الأطباء) for a period, ranked by net amount still due: cases, gross dues, debt deducted, total dues, paid and net due per doctor, plus grand totals. '
+        return 'All active doctors\' dues (مستحقات الأطباء) for a period, ranked by net amount still due: cases, gross dues, debt deducted, total dues, paid and net due per doctor (negative = the doctor owes the hospital), plus grand totals: net_due sums only what is due to doctors, owed_to_hospital what doctors owe. '
             .'Same figures as the doctor-claims screen. Defaults to the current month. Use GetDoctorDues for one doctor\'s case-by-case statement.';
     }
 
@@ -70,7 +70,7 @@ class GetDoctorsDuesSummary implements RequiresPermission, Tool
 
         $listed = $doctors
             ->when($onlyWithDues, fn ($rows) => $rows->filter(
-                fn (array $row): bool => $row['cases'] > 0 || $row['total_dues'] > 0 || $row['paid_amount'] > 0
+                fn (array $row): bool => $row['cases'] > 0 || $row['total_dues'] != 0 || $row['paid_amount'] > 0
             ))
             ->sortByDesc('net_due')
             ->values();
@@ -84,7 +84,8 @@ class GetDoctorsDuesSummary implements RequiresPermission, Tool
                 'debt_deducted' => round($doctors->sum('debt_deducted'), 2),
                 'total_dues' => round($doctors->sum('total_dues'), 2),
                 'paid_amount' => round($doctors->sum('paid_amount'), 2),
-                'net_due' => round($doctors->sum('net_due'), 2),
+                'net_due' => round($doctors->sum(fn (array $row): float => max($row['net_due'], 0)), 2),
+                'owed_to_hospital' => round($doctors->sum(fn (array $row): float => max(-$row['net_due'], 0)), 2),
             ],
             'doctors' => $listed->all(),
         ]);

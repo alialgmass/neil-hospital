@@ -28,7 +28,7 @@ class GetDoctorDues implements RequiresPermission, Tool
     public function description(): Stringable|string
     {
         return 'One doctor\'s dues statement (مستحقات الطبيب) for a period — exactly what the doctor-claims screen shows: '
-            .'gross dues, debt deducted, total dues, already paid, net still due, a breakdown by department, the newest cases with each case\'s share, and the payments made. '
+            .'gross dues, debt deducted, total dues, already paid, net still due (negative = the doctor owes the hospital), the most that may be paid now (payable), a breakdown by department, the newest cases with each case\'s share, and the payments made. '
             .'Identify the doctor by doctor_id or doctor_name. Defaults to the current month.';
     }
 
@@ -56,6 +56,7 @@ class GetDoctorDues implements RequiresPermission, Tool
 
         try {
             $claims = app(DoctorClaimsService::class)->calculateClaims($doctor->id, $from, $to);
+            $limits = app(DoctorClaimsService::class)->payable($doctor->id, $from, $to);
         } catch (Throwable $e) {
             return $this->failed($e, 'تعذّر حساب مستحقات الطبيب.');
         }
@@ -95,6 +96,9 @@ class GetDoctorDues implements RequiresPermission, Tool
             'total_dues' => $claims['total_claims'],
             'paid_amount' => $claims['paid_amount'],
             'net_due' => $claims['net_due'],
+            'owed_to_hospital' => max(0.0, -$claims['net_due']),
+            'overall_net_due' => $limits['overall_net_due'],
+            'payable' => $limits['payable'],
             'by_department' => $byDepartment,
             'cases' => $cases,
             'cases_truncated' => $rows->count() > self::ROW_LIMIT,

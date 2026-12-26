@@ -116,7 +116,7 @@ class EditPriceResyncTest extends TestCase
 
     private function expectedDebt(Booking $booking): float
     {
-        return app(DoctorClaimsService::class)->debtForZeroPayment($booking->fresh());
+        return app(DoctorClaimsService::class)->uncollectedCost($booking->fresh());
     }
 
     private function periodDebt(Doctor $doctor): float

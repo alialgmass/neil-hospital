@@ -13,7 +13,7 @@ use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
-use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorDebtSettlement;
 use Modules\Doctor\Models\DoctorPayment;
@@ -107,7 +107,7 @@ class ConvertDoctorDebtToComputedMigrationTest extends TestCase
 
     private function liveDeductions(): float
     {
-        return round((float) JournalEntry::where('idempotency_key', 'like', PostDoctorDebtDeductionAction::KEY_PREFIX.':%')
+        return round((float) JournalEntry::where('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.':%')
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id')
             ->sum('amount'), 2);
@@ -154,7 +154,7 @@ class ConvertDoctorDebtToComputedMigrationTest extends TestCase
         $this->assertEquals(400.0, $this->liveDeductions());
     }
 
-    public function test_debt_with_no_payout_is_only_cleared(): void
+    public function test_debt_with_no_payout_keeps_its_single_entry(): void
     {
         $writtenOff = $this->booking(400);
         $this->pay($writtenOff, 0);
@@ -163,6 +163,6 @@ class ConvertDoctorDebtToComputedMigrationTest extends TestCase
         $this->migrate();
 
         $this->assertDatabaseCount('doctor_debt_settlements', 0);
-        $this->assertEquals(0.0, $this->liveDeductions());
+        $this->assertEquals(400.0, $this->liveDeductions());
     }
 }

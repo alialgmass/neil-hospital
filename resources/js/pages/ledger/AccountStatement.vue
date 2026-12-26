@@ -21,6 +21,7 @@ interface StatementRow {
 
 interface Statement {
     account: { code: string; name: string };
+    opening_balance: number;
     statement: StatementRow[];
 }
 
@@ -87,6 +88,14 @@ function printPage() {
                 </tr>
             </thead>
             <tbody>
+                <tr class="border-b border-hospital-border/50 bg-hospital-bg/40">
+                    <td class="px-4 py-3">{{ filters.from ?? '—' }}</td>
+                    <td class="px-4 py-3 font-semibold" colspan="3">رصيد أول المدة</td>
+                    <td class="px-4 py-3 text-left font-mono font-semibold" :class="statement.opening_balance < 0 ? 'text-hospital-danger' : 'text-hospital-success'">
+                        {{ fmtBal(Math.abs(statement.opening_balance)) }}
+                    </td>
+                    <td class="px-4 py-3">—</td>
+                </tr>
                 <template v-for="(row, i) in statement.statement" :key="i">
                     <tr class="border-b border-hospital-border/50 hover:bg-hospital-bg/40">
                         <td class="px-4 py-3">{{ row.date }}</td>

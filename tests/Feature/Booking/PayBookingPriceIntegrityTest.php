@@ -24,7 +24,7 @@ use Tests\TestCase;
  *
  *  - paying 3,000 on a 10,000 booking compared 3,000 >= 3,000 and stamped
  *    the booking 'paid' while 7,000 was still outstanding;
- *  - the rewritten price then became the basis for debtForZeroPayment()'s
+ *  - the rewritten price then became the basis for uncollectedCost()'s
  *    outstanding cap, so a later 0 write-off was capped against a price the
  *    booking was never agreed at.
  */

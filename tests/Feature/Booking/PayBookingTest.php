@@ -161,9 +161,10 @@ class PayBookingTest extends TestCase
             'paid_amount' => 0,
             'pay_status' => 'paid',
         ]);
-        // Nothing was collected, so nothing is posted: no cash, no dues, and
-        // the debt itself is booked only when the doctor's period is paid out.
-        $this->assertSame(0, JournalEntry::where('reference', $booking->file_no)->count());
+        // Nothing was collected: no cash and no dues, only the debt on the doctor.
+        $debtEntry = JournalEntry::where('reference', $booking->file_no)->sole();
+        $this->assertEquals(1000.0, (float) $debtEntry->amount);
+        $this->assertSame($doctor->fresh()->payable_account_id, $debtEntry->debit_account_id);
         $this->assertDatabaseCount('doctor_debt_settlements', 0);
 
         // The claims report must show this booking as 0 مستحق (written off),
@@ -211,8 +212,7 @@ class PayBookingTest extends TestCase
         $this->assertEquals(0.0, $this->doctorDebt($doctor));
     }
 
-    /** Debt is only a case the patient paid nothing for — a partly collected one is not. */
-    public function test_paying_zero_on_a_partially_paid_booking_puts_no_debt_on_the_doctor(): void
+    public function test_closing_out_a_partially_paid_booking_leaves_only_the_rest_on_the_doctor(): void
     {
         $doctor = Doctor::create([
             'name' => 'د. عادل', 'fee_type' => 'fixed', 'fee_value' => 50, 'is_active' => true,
@@ -227,7 +227,7 @@ class PayBookingTest extends TestCase
         ])->assertRedirect();
 
         $this->assertDatabaseHas('bookings', ['id' => $booking->id, 'pay_status' => 'paid']);
-        $this->assertEquals(0.0, $this->doctorDebt($doctor));
+        $this->assertEquals(600.0, $this->doctorDebt($doctor));
     }
 
     public function test_paying_zero_on_an_already_paid_booking_is_rejected(): void

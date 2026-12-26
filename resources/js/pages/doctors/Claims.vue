@@ -95,6 +95,10 @@ interface Claims {
     total_claims: number;
     paid_amount: number;
     net_due: number;
+    /** What is due over all the doctor's periods (negative: owed to the hospital). */
+    overall_net_due?: number;
+    /** The most that may be paid now for this period. */
+    payable?: number;
     /** Period debt not yet in the journal (offered as a zero-amount settlement). */
     unposted_debt?: number;
     rows: ClaimRow[];
@@ -219,7 +223,7 @@ const payForm = useForm({
     request_id: '',
 });
 
-// The opened period's net due: a payout may not exceed it (the server enforces it too).
+// The most that may be paid for the opened period (the server enforces it too).
 const payNetDue = ref<number | null>(null);
 const payUnpostedDebt = ref(0);
 
@@ -231,7 +235,7 @@ const payAmountError = computed(() => {
     }
 
     if (amount > payNetDue.value + 0.001) {
-        return `المبلغ أكبر من صافي المستحق للطبيب عن الفترة (${fmt(payNetDue.value)} ج). لا يمكن صرف أكثر من المستحق.`;
+        return `المبلغ أكبر من المتاح صرفه للطبيب (${fmt(payNetDue.value)}). لا يمكن صرف أكثر من المستحق.`;
     }
 
     if (amount <= 0 && payUnpostedDebt.value <= 0) {
@@ -241,7 +245,7 @@ const payAmountError = computed(() => {
     return null;
 });
 
-function openPay(summary?: DoctorSummary) {
+async function openPay(summary?: DoctorSummary) {
     if (!canPay.value) {
         return;
     }
@@ -252,8 +256,8 @@ function openPay(summary?: DoctorSummary) {
 
     if (props.claims) {
         payForm.doctor_id = props.claims.doctor.id;
-        payForm.amount = props.claims.net_due;
-        payNetDue.value = props.claims.net_due;
+        payForm.amount = claimsPayable.value;
+        payNetDue.value = claimsPayable.value;
         payUnpostedDebt.value = props.claims.unposted_debt ?? 0;
         payForm.period_from = props.claims.period_from;
         payForm.period_to = props.claims.period_to;
@@ -267,6 +271,35 @@ function openPay(summary?: DoctorSummary) {
     }
 
     showPay.value = true;
+
+    if (!props.claims && summary) {
+        await capAtPayable(summary.doctor.id);
+    }
+}
+
+/** The list shows the period alone; debt from another period can lower what may be paid. */
+async function capAtPayable(doctorId: string) {
+    const params = new URLSearchParams({ doctor_id: doctorId });
+
+    if (fromFilter.value) {
+        params.set('from', fromFilter.value);
+    }
+
+    if (toFilter.value) {
+        params.set('to', toFilter.value);
+    }
+
+    const response = await fetch(`/dr-claims/net-due?${params}`, {
+        headers: { Accept: 'application/json' },
+    });
+
+    if (!response.ok || payForm.doctor_id !== doctorId) {
+        return;
+    }
+
+    const payable = Number((await response.json()).payable);
+    payNetDue.value = payable;
+    payForm.amount = Math.min(payForm.amount, payable);
 }
 
 /**
@@ -282,7 +315,7 @@ function settleDebt() {
     payForm.clearErrors();
     payForm.doctor_id = props.claims.doctor.id;
     payForm.amount = 0;
-    payNetDue.value = props.claims.net_due;
+    payNetDue.value = claimsPayable.value;
     payUnpostedDebt.value = props.claims.unposted_debt ?? 0;
     payForm.period_from = props.claims.period_from;
     payForm.period_to = props.claims.period_to;
@@ -317,9 +350,30 @@ const grandTotal = computed(() =>
 const grandPaid = computed(() =>
     props.summaries.reduce((s, d) => s + d.paid_amount, 0),
 );
+// Kept apart: what one doctor owes does not lower what is due to another.
 const grandDue = computed(() =>
-    props.summaries.reduce((s, d) => s + d.net_due, 0),
+    props.summaries.reduce((s, d) => s + Math.max(d.net_due, 0), 0),
 );
+const grandOwed = computed(() =>
+    props.summaries.reduce((s, d) => s + Math.max(-d.net_due, 0), 0),
+);
+
+const claimsPayable = computed(
+    () => props.claims?.payable ?? Math.max(props.claims?.net_due ?? 0, 0),
+);
+
+/** Paid or owed more than the dues: the rest is the doctor's debt to the hospital. */
+function fmtNet(n: number) {
+    return n < 0 ? `مدين للمستشفى ${fmt(-n)}` : fmt(n);
+}
+
+function netClass(n: number) {
+    if (n < 0) {
+        return 'text-hospital-warning';
+    }
+
+    return n > 0 ? 'text-hospital-danger' : 'text-hospital-success';
+}
 
 const surgicalRows = computed(() =>
     (props.claims?.rows ?? []).filter((r) => (r.supplies?.length ?? 0) > 0),
@@ -401,7 +455,7 @@ function printInvoice() {
     </div>
 
     <!-- Grand totals strip -->
-    <div class="mb-5 grid grid-cols-3 gap-4">
+    <div class="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div
             class="rounded-xl border border-hospital-border bg-white p-4 shadow-sm"
         >
@@ -421,7 +475,7 @@ function printInvoice() {
         <div
             class="rounded-xl border border-hospital-border bg-white p-4 shadow-sm"
         >
-            <p class="text-xs text-hospital-text-2">إجمالي المتبقي</p>
+            <p class="text-xs text-hospital-text-2">المتبقي للأطباء</p>
             <p
                 class="mt-1 font-mono text-xl font-bold"
                 :class="
@@ -431,6 +485,14 @@ function printInvoice() {
                 "
             >
                 {{ fmt(grandDue) }}
+            </p>
+        </div>
+        <div
+            class="rounded-xl border border-hospital-border bg-white p-4 shadow-sm"
+        >
+            <p class="text-xs text-hospital-text-2">مستحق على الأطباء</p>
+            <p class="mt-1 font-mono text-xl font-bold text-hospital-warning">
+                {{ fmt(grandOwed) }}
             </p>
         </div>
     </div>
@@ -564,13 +626,9 @@ function printInvoice() {
                         </td>
                         <td
                             class="px-4 py-3 text-left font-mono text-[12px] font-bold"
-                            :class="
-                                s.net_due > 0
-                                    ? 'text-hospital-danger'
-                                    : 'text-hospital-text-3'
-                            "
+                            :class="netClass(s.net_due)"
                         >
-                            {{ fmt(s.net_due) }}
+                            {{ fmtNet(s.net_due) }}
                         </td>
                         <td class="px-4 py-3" @click.stop>
                             <div
@@ -726,15 +784,21 @@ function printInvoice() {
                         <p class="text-[10px] text-hospital-text-2">المتبقي</p>
                         <p
                             class="font-mono text-sm font-bold"
-                            :class="
-                                claims.net_due > 0
-                                    ? 'text-hospital-danger'
-                                    : 'text-hospital-success'
-                            "
+                            :class="netClass(claims.net_due)"
                         >
-                            {{ fmt(claims.net_due) }}
+                            {{ fmtNet(claims.net_due) }}
                         </p>
                     </div>
+                </div>
+
+                <!-- Another period lowers what may be paid now -->
+                <div
+                    v-if="claims.net_due > 0 && claimsPayable < claims.net_due"
+                    class="shrink-0 border-b border-hospital-border bg-hospital-danger-pale/50 px-4 py-3 text-xs"
+                >
+                    الصافي على كل الفترات:
+                    {{ fmtNet(claims.overall_net_due ?? 0) }} — المتاح للصرف
+                    الآن: {{ fmt(claimsPayable) }}
                 </div>
 
                 <!-- Debt deducted from the period total (not from any single case) -->
@@ -760,18 +824,18 @@ function printInvoice() {
                     </div>
                 </div>
 
-                <!-- The period's debt: its bookings the patient paid nothing for (computed, never stored) -->
+                <!-- The period's debt: what its cases cost beyond what the patient paid (computed, never stored) -->
                 <div
                     v-if="(claims.doctor.debt_balance ?? 0) > 0"
                     class="shrink-0 border-b border-hospital-border bg-hospital-danger-pale/50 px-4 py-3"
                 >
                     <p class="text-xs font-bold text-hospital-danger">
-                        دين على الطبيب في الفترة (حجوزات دفع فيها المريض صفر):
-                        {{ fmt(claims.doctor.debt_balance ?? 0) }} ج
+                        دين على الطبيب في الفترة (الجزء غير المحصّل من تكلفة
+                        الحالات): {{ fmt(claims.doctor.debt_balance ?? 0) }}
                     </p>
                     <p class="mt-0.5 text-[11px] text-hospital-text-2">
-                        يُخصم من مستحقات هذه الفترة عند الصرف، ويبدأ من جديد
-                        بعدها.
+                        يُخصم من مستحقات الطبيب، وما زاد عنها يبقى دينًا عليه
+                        للمستشفى.
                     </p>
                 </div>
 
@@ -1120,14 +1184,14 @@ function printInvoice() {
                             إغلاق
                         </button>
                         <button
-                            v-if="claims.net_due > 0"
+                            v-if="claimsPayable > 0"
                             class="flex items-center gap-1.5 rounded-lg bg-hospital-success px-4 py-2 text-sm font-medium text-white hover:bg-hospital-success/90 disabled:cursor-not-allowed disabled:opacity-50"
                             @click="openPay()"
                             :disabled="!canPay"
                             :title="canPay ? undefined : NO_PERMISSION_TITLE"
                         >
                             <CreditCard class="h-4 w-4" />
-                            تسجيل دفعة ({{ fmt(claims.net_due) }})
+                            تسجيل دفعة ({{ fmt(claimsPayable) }})
                         </button>
                         <button
                             v-if="
@@ -1407,13 +1471,9 @@ function printInvoice() {
                                     </p>
                                     <p
                                         class="font-mono text-xs font-bold"
-                                        :class="
-                                            claims.net_due > 0
-                                                ? 'text-hospital-danger'
-                                                : 'text-hospital-success'
-                                        "
+                                        :class="netClass(claims.net_due)"
                                     >
-                                        {{ fmt(claims.net_due) }}
+                                        {{ fmtNet(claims.net_due) }}
                                     </p>
                                 </div>
                             </div>
@@ -1430,7 +1490,7 @@ function printInvoice() {
                             إغلاق
                         </button>
                         <button
-                            v-if="claims.net_due > 0"
+                            v-if="claimsPayable > 0"
                             class="flex items-center gap-1.5 rounded-lg bg-hospital-success px-4 py-2 text-sm font-medium text-white"
                             @click="
                                 selectedRow = null;
@@ -1466,7 +1526,7 @@ function printInvoice() {
                         v-if="payNetDue !== null"
                         class="mt-1 text-xs text-hospital-text-3"
                     >
-                        صافي المستحق عن الفترة: {{ fmt(payNetDue) }} ج
+                        المتاح صرفه الآن: {{ fmt(payNetDue) }}
                     </p>
                     <p
                         v-if="payAmountError"
@@ -1599,7 +1659,7 @@ function printInvoice() {
                     "
                 >
                     <div class="ph-sum-label">الصافي المتبقي</div>
-                    <div class="ph-sum-value">{{ fmt(claims.net_due) }}</div>
+                    <div class="ph-sum-value">{{ fmtNet(claims.net_due) }}</div>
                 </div>
             </div>
 
@@ -1844,7 +1904,7 @@ function printInvoice() {
                     </tr>
                     <tr class="ph-tfoot-net">
                         <td colspan="9" class="bold">الصافي المستحق للطبيب</td>
-                        <td class="num bold">{{ fmt(claims.net_due) }}</td>
+                        <td class="num bold">{{ fmtNet(claims.net_due) }}</td>
                     </tr>
                 </tfoot>
             </table>

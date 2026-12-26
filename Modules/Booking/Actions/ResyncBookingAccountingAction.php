@@ -10,8 +10,8 @@ use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
-use Modules\Doctor\Services\DoctorClaimsService;
 
 /**
  * Re-aligns everything a booking's amounts drive with its current figures —
@@ -23,8 +23,8 @@ use Modules\Doctor\Services\DoctorClaimsService;
  * history: nothing is back-posted for them unless this very edit is the one
  * that first records money collected.
  *
- * The doctor's debt needs nothing here: it is computed from the booking in
- * its period's claims (DoctorClaimsService::isWrittenOff()).
+ * The doctor's debt on an uncollected case follows with their dues
+ * (SyncDoctorDebtAction).
  */
 class ResyncBookingAccountingAction
 {
@@ -32,36 +32,69 @@ class ResyncBookingAccountingAction
         private readonly AutoPostBookingPaymentAction $autoPostBookingPayment,
         private readonly AutoPostDevelopmentFeeAction $autoPostDevelopmentFee,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
+        private readonly SyncDoctorDebtAction $syncDoctorDebt,
     ) {}
 
     /**
      * @param  bool  $isFirstCollection  The edit turned an unpaid booking into a collected one.
+     * @param  Booking|null  $previous  The booking as it was before the edit.
      */
-    public function execute(Booking $booking, bool $isFirstCollection = false): void
+    public function execute(Booking $booking, bool $isFirstCollection = false, ?Booking $previous = null): void
     {
         if ($booking->status instanceof CancelledState) {
             return;
         }
 
-        DB::transaction(function () use ($booking, $isFirstCollection): void {
-            $this->syncRevenue($booking, $isFirstCollection);
+        DB::transaction(function () use ($booking, $isFirstCollection, $previous): void {
+            $this->syncRevenue($booking, $isFirstCollection, $previous);
 
             if ($this->hasPostedRevenue($booking) || $this->hasPostedDoctorDues($booking)) {
                 $this->syncBookingDoctorDues->execute($booking->fresh());
+
+                return;
             }
+
+            $this->syncDoctorDebt->execute($booking->fresh());
         });
     }
 
-    private function syncRevenue(Booking $booking, bool $isFirstCollection): void
+    private function syncRevenue(Booking $booking, bool $isFirstCollection, ?Booking $previous): void
     {
         if ($this->hasPostedRevenue($booking)) {
-            $this->autoPostBookingPayment->syncToPaidAmount($booking);
+            $this->autoPostBookingPayment->syncToPaidAmount($booking, $previous);
+
+            if ($previous !== null) {
+                $this->syncDevelopmentFee($booking, $previous);
+            }
 
             return;
         }
 
         if ($isFirstCollection && (float) $booking->paid_amount > 0) {
             $this->autoPostBookingPayment->execute($booking);
+            $this->autoPostDevelopmentFee->execute($booking);
+        }
+    }
+
+    /**
+     * The fund's fee belongs to the cash service collected on the visit date:
+     * it follows an edit of any of them. A top-up paid by another method
+     * leaves the fee taken from the first payment where it is.
+     */
+    private function syncDevelopmentFee(Booking $booking, Booking $previous): void
+    {
+        $isDateChanged = $previous->visit_date?->toDateString() !== $booking->visit_date?->toDateString();
+        $isServiceChanged = (string) $previous->service_id !== (string) $booking->service_id || $previous->dept !== $booking->dept;
+        $isMethodCorrected = $previous->pay_method !== $booking->pay_method
+            && (float) $booking->paid_amount <= (float) $previous->paid_amount;
+
+        if (! $isDateChanged && ! $isServiceChanged && ! $isMethodCorrected) {
+            return;
+        }
+
+        $this->autoPostDevelopmentFee->resync($booking, $isDateChanged);
+
+        if ((float) $booking->paid_amount > 0 && ($isServiceChanged || $isMethodCorrected)) {
             $this->autoPostDevelopmentFee->execute($booking);
         }
     }

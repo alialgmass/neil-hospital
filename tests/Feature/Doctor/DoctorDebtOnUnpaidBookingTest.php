@@ -118,8 +118,8 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
         ])->assertRedirect();
 
         // Booking #2: fully paid cash → doctor share = 40% of (1000-50) = 380,
-        // posted in full; the debt comes off the period total, capped at the
-        // dues, and does not carry over.
+        // posted in full; the 950 debt comes off the period total, and what is
+        // above the dues is owed to the hospital.
         $booking2 = Booking::create([
             'file_no' => 'MRN-'.uniqid(),
             'patient_name' => 'مريض 2',
@@ -146,7 +146,7 @@ class DoctorDebtOnUnpaidBookingTest extends TestCase
 
         $result = $this->claims();
         $this->assertEquals(380.0, $result['gross_claims']);
-        $this->assertEquals(380.0, $result['debt_deducted']);
-        $this->assertEquals(0.0, $result['net_due']);
+        $this->assertEquals(950.0, $result['debt_deducted']);
+        $this->assertEquals(-570.0, $result['net_due']);
     }
 }

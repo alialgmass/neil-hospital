@@ -104,18 +104,23 @@ class ResyncBookingAccountingCommandTest extends TestCase
         $this->assertEquals(400, $this->liveDues($booking));
     }
 
-    public function test_it_books_nothing_for_a_written_off_booking(): void
+    public function test_it_realigns_the_debt_of_a_written_off_booking(): void
     {
         $booking = $this->book();
         $this->actingAs($this->user)->patch("/booking/{$booking->id}/pay", ['paid_amount' => 0, 'pay_method' => 'cash'])->assertRedirect();
-        $booking->update(['price' => 900]);
+        // Repriced behind the observer's back.
+        Booking::withoutEvents(fn () => $booking->fresh()->update(['price' => 900]));
 
         $this->artisan('bookings:resync-accounting')->assertSuccessful();
 
-        // The debt is computed from the booking — nothing stored, nothing posted.
-        $this->assertSame(0, JournalEntry::where('reference', $booking->file_no)->count());
+        $debt = app(DoctorClaimsService::class)->uncollectedCost($booking->fresh());
+        $this->assertEquals($debt, (float) JournalEntry::where('reference', $booking->file_no)
+            ->where('source', 'doctor_payment')
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->sum('amount'));
         $this->assertEquals(
-            app(DoctorClaimsService::class)->debtForZeroPayment($booking->fresh()),
+            $debt,
             app(DoctorClaimsService::class)->calculateClaims($this->doctor->id, null, null)['doctor']['debt_balance'],
         );
     }

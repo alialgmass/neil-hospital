@@ -182,20 +182,19 @@ class BookingDoctorDelegationTest extends TestCase
             'pay_method' => 'cash',
         ])->assertRedirect();
 
-        // The 4700 share (5000 surgery share − 300 delegated) is consumed
-        // entirely by the period's 5000 debt — none of it is payable, so the
-        // claims report must not show it as "مستحق".
+        // The 4700 share (5000 surgery share − 300 delegated) is below the
+        // period's 5000 debt: the doctor owes the hospital the other 300.
         $result = app(DoctorClaimsService::class)
             ->calculateClaims($this->primaryDoctor->id, '2026-01-01', '2026-12-31');
 
-        $this->assertEquals(0.0, $result['total_claims']);
+        $this->assertEquals(-300.0, $result['total_claims']);
 
         // The case row keeps its full share — the debt is deducted from the
         // period total, never from an individual case.
         $this->assertEquals(4700.0, $result['rows'][0]['dr_share']);
         $this->assertArrayNotHasKey('debt_settled', $result['rows'][0]);
         $this->assertEquals(4700.0, $result['gross_claims']);
-        $this->assertEquals(4700.0, $result['debt_deducted']);
+        $this->assertEquals(5000.0, $result['debt_deducted']);
     }
 
     public function test_insurance_booking_keeps_the_delegate_pending_until_completion(): void

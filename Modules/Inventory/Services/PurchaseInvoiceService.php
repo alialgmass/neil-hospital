@@ -315,12 +315,12 @@ class PurchaseInvoiceService
 
     private function reverseJournalEntry(PurchaseInvoice $invoice): void
     {
-        $entry = JournalEntry::where('source', JournalSource::PURCHASE)
-            ->where('idempotency_key', "purchase_invoice:{$invoice->id}")
+        $entries = JournalEntry::where('source', JournalSource::PURCHASE)
+            ->whereIn('idempotency_key', ["purchase_invoice:{$invoice->id}", "purchase_invoice:{$invoice->id}:paid"])
             ->whereNull('reversed_at')
-            ->first();
+            ->get();
 
-        if ($entry) {
+        foreach ($entries as $entry) {
             $this->journalService->reverse(
                 $entry,
                 JournalSource::REVERSAL,

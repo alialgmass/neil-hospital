@@ -55,12 +55,24 @@ class LedgerModuleFilteringTest extends TestCase
         ]);
     }
 
-    public function test_trial_balance_hides_accounts_of_disabled_module(): void
+    /** Leaving a posted account out would unbalance the report. */
+    public function test_trial_balance_keeps_a_disabled_modules_account_that_carries_a_balance(): void
+    {
+        Setting::setValue(SystemModule::Lasik->settingKey(), 'false', 'modules');
+
+        $this->actingAs($this->user)->get('/ledger/trial-balance')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('rows', fn ($rows) => collect($rows)->pluck('code')->contains('4040')));
+    }
+
+    public function test_trial_balance_hides_accounts_of_disabled_module_without_movement(): void
     {
         // Regression test: LedgerService::trialBalance() queried all active
         // accounts directly and never checked SystemModule::isEnabled(), so
         // disabling Lasik/Laser in settings had no effect on this report even
         // though Chart of Accounts already filtered them out via AccountService.
+        JournalEntry::where('credit_account_id', $this->lasikRevenue->id)->delete();
         Setting::setValue(SystemModule::Lasik->settingKey(), 'false', 'modules');
 
         $response = $this->actingAs($this->user)->get('/ledger/trial-balance');
@@ -81,8 +93,19 @@ class LedgerModuleFilteringTest extends TestCase
                 && collect($rows)->pluck('code')->contains('4010')));
     }
 
-    public function test_income_statement_hides_accounts_of_disabled_module(): void
+    public function test_income_statement_keeps_a_disabled_modules_account_that_carries_a_balance(): void
     {
+        Setting::setValue(SystemModule::Lasik->settingKey(), 'false', 'modules');
+
+        $this->actingAs($this->user)->get('/ledger/income-statement')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('statement.revenues', fn ($rows) => collect($rows)->pluck('code')->contains('4040')));
+    }
+
+    public function test_income_statement_hides_accounts_of_disabled_module_without_movement(): void
+    {
+        JournalEntry::where('credit_account_id', $this->lasikRevenue->id)->delete();
         Setting::setValue(SystemModule::Lasik->settingKey(), 'false', 'modules');
 
         $response = $this->actingAs($this->user)->get('/ledger/income-statement');

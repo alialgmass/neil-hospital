@@ -144,6 +144,7 @@ class RecordSuppliesBulkTest extends TestCase
         $liveAmount = JournalEntry::query()
             ->where('reference', $surgery->booking->file_no)
             ->where('source', 'doctor_shift')
+            ->where('idempotency_key', 'not like', 'supplies_sale:%')
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id')
             ->sum('amount');

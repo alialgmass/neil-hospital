@@ -9,8 +9,13 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Models\JournalEntry;
+use Modules\Admin\Models\Setting;
 use Modules\Booking\Enums\PayMethod;
+use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
+use Modules\Booking\States\CancelledState;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Enums\DelegationRole;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
@@ -22,6 +27,9 @@ use Modules\Insurance\States\PaidState;
 
 class DoctorClaimsService
 {
+    /** When a partial payment started leaving a debt on the doctor (settings row, set by its migration). */
+    public const PARTIAL_DEBT_START_SETTING = 'doctor_partial_debt_since';
+
     /**
      * Per-booking rows preloaded by batch() — null outside a batch.
      *
@@ -156,21 +164,14 @@ class DoctorClaimsService
         $totalDebtDeducted = 0.0;
 
         foreach ($bookings as $booking) {
-            // A case closed out with nothing collected earns the doctor
-            // nothing and costs them its debt — computed from the booking as
-            // it stands now, so cancelling or editing it moves the debt too.
-            $isWrittenOff = $this->isWrittenOff($booking);
-            $debt = $isWrittenOff ? $this->debtForZeroPayment(Booking::findOrFail($booking->id)) : 0.0;
-
-            $grossShare = $isWrittenOff
-                ? 0.0
-                : ($entitlements->has($booking->id)
-                    ? (float) $entitlements[$booking->id]
-                    : $this->computeDrShare($doctor, $booking));
+            // Computed from the booking as it stands now, so collecting,
+            // cancelling or editing it moves its share and its debt too.
+            ['share' => $drShare, 'debt' => $debt] = $entitlements->has($booking->id) && ! $this->isWrittenOff($booking)
+                ? ['share' => round((float) $entitlements[$booking->id], 2), 'debt' => 0.0]
+                : $this->caseFigures($doctor, $booking);
             // The period's debt is deducted from the period total
             // (debt_deducted), never shown against an individual case.
             $totalDebtDeducted += $debt;
-            $drShare = round($grossShare, 2);
             $totalDrShare += $drShare;
 
             $delegatedTotal = $this->delegatedTotal($booking->id);
@@ -347,8 +348,125 @@ class DoctorClaimsService
     }
 
     /**
-     * What a zero-payment write-off puts on the doctor — only the cost the
-     * booking actually assigns to them, never the whole uncollected price.
+     * What a doctor earns from a direct-pay case and what the case puts on
+     * them — the one place both the claims screen and the ledger's debt entry
+     * read it from.
+     *
+     * - collected in full, or still open with nothing collected: the full
+     *   share, no debt;
+     * - closed out with nothing collected: no share, the case's cost is debt;
+     * - partly collected: the share of what was collected, and the cost still
+     *   uncollected is debt until the patient pays it.
+     *
+     * A partly collected case already paid out before partial debts were
+     * introduced stays as it was paid (see isSettledUnderFormerRule()).
+     *
+     * @param  object  $booking  a Booking model or a bookings table row
+     * @return array{share: float, debt: float}
+     */
+    public function caseFigures(Doctor $doctor, object $booking): array
+    {
+        $isPartlyCollected = $this->isPartlyCollected($booking);
+
+        if (! $isPartlyCollected && ! $this->isWrittenOff($booking)) {
+            return ['share' => round($this->computeDrShare($doctor, $this->asRow($booking)), 2), 'debt' => 0.0];
+        }
+
+        $model = $booking instanceof Booking ? $booking : (new Booking)->newFromBuilder((array) $booking);
+        $debt = $this->uncollectedCost($model);
+
+        if ($this->isSettledUnderFormerRule($model)) {
+            $booked = $this->bookedDebt($model);
+
+            if ($isPartlyCollected && $booked <= 0) {
+                return ['share' => round($this->computeDrShare($doctor, $this->asRow($booking)), 2), 'debt' => 0.0];
+            }
+
+            $debt = $booked > 0 ? min($debt, $booked) : $debt;
+        }
+
+        return [
+            'share' => $isPartlyCollected
+                ? round($this->computeShareForPayment($doctor, $model, (float) $model->paid_amount, true), 2)
+                : 0.0,
+            'debt' => $debt,
+        ];
+    }
+
+    /** computeDrShare() reads the bookings table row shape. */
+    private function asRow(object $booking): object
+    {
+        return $booking instanceof Booking ? (object) $booking->getAttributes() : $booking;
+    }
+
+    /**
+     * Money came in on a direct-pay case, but less than the patient owes.
+     */
+    private function isPartlyCollected(object $booking): bool
+    {
+        $paid = (float) $booking->paid_amount;
+
+        return $paid > 0
+            && ! $this->isCancelled($booking)
+            && ! $this->isThirdPartyRow($booking)
+            && blank($booking->ins_company_id)
+            && round((float) $booking->price - (float) $booking->discount - (float) $booking->ins_amount - $paid, 2) > 0;
+    }
+
+    /**
+     * The case belongs to a period paid out before a partial payment left a
+     * debt (2026-12-25): that period is closed, its figures stay as paid.
+     */
+    private function isSettledUnderFormerRule(Booking $booking): bool
+    {
+        $ruleStart = Setting::getValue(self::PARTIAL_DEBT_START_SETTING);
+
+        return $ruleStart !== null
+            && $booking->visit_date !== null
+            && DoctorPayment::where('doctor_id', $booking->doctor_id)
+                ->where('created_at', '<', $ruleStart)
+                ->whereDate('period_from', '<=', $booking->visit_date)
+                ->whereDate('period_to', '>=', $booking->visit_date)
+                ->exists();
+    }
+
+    /** The case's debt standing in the ledger. */
+    private function bookedDebt(Booking $booking): float
+    {
+        return round((float) JournalEntry::where('reference', $booking->file_no)
+            ->where('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.":{$booking->file_no}:%")
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id')
+            ->sum('amount'), 2);
+    }
+
+    /** The case's supplies nothing collected has covered yet. */
+    public function uncollectedSupplies(Booking $booking): float
+    {
+        return max(0.0, round($this->supplyTotalFor($booking->id) - (float) $booking->paid_amount, 2));
+    }
+
+    /**
+     * The supplies taken off the doctor's share of a surgery: sold to them,
+     * so they are the center's supplies revenue (4070).
+     */
+    public function suppliesWithheld(Booking $booking): float
+    {
+        $paid = (float) $booking->paid_amount;
+
+        if ($booking->dept !== Department::Surgery
+            || $paid <= 0
+            || $booking->pay_method === PayMethod::Insurance
+            || ($booking->pay_method->isThirdParty() && DoctorEntitlement::where('booking_id', $booking->id)->exists())) {
+            return 0.0;
+        }
+
+        return round(min($this->supplyTotalFor($booking->id), $this->netPaymentBase($booking, $paid, true)), 2);
+    }
+
+    /**
+     * What an uncollected case puts on the doctor — only the cost the
+     * booking actually assigns to them, never more than that.
      *
      * surgery     — supplies (items + بنود) at their selling price and the
      *               delegated/anesthesia doctors' declared fees: exactly what
@@ -358,13 +476,15 @@ class DoctorClaimsService
      *
      * These are owed in full whatever price was agreed with the patient (a
      * surgery booked at 0 still consumed its supplies); whatever was already
-     * collected is netted off. The development-fund fee is never part of it:
-     * it was never collected, so it is nobody's debt.
+     * collected is netted off. The development-fund fee of a case nothing was
+     * collected on is never part of it: it was never collected, so it is
+     * nobody's debt. Once something is collected the fund took its fee out of
+     * that money, so what the patient still owes is owed in full.
      * Departments without a rule of their own (clinic/labs) and services with
      * no configured center price keep the legacy rule: what is still
-     * outstanding, less the development-fund fee (never collected either).
+     * outstanding, less an uncollected development-fund fee.
      */
-    public function debtForZeroPayment(Booking $booking): float
+    public function uncollectedCost(Booking $booking): float
     {
         if ($this->isInsuranceCase($booking)) {
             return 0.0;
@@ -379,6 +499,7 @@ class DoctorClaimsService
         }
 
         $collected = (float) $booking->paid_amount;
+        $uncollectedDevFee = $collected > 0 ? 0.0 : $this->shareLookup->devFee($booking->service_id);
 
         if ($dept === Department::Surgery->value) {
             return max(0.0, round($this->supplyTotalFor($booking->id) + $this->delegatedTotal($booking->id) - $collected, 2));
@@ -388,16 +509,13 @@ class DoctorClaimsService
             $centerPrice = $this->centerPriceFor($booking->service_id, $booking->eye_side);
 
             if ($centerPrice !== null) {
-                $devFee = $this->shareLookup->devFee($booking->service_id);
-
-                return max(0.0, round($centerPrice - $devFee - $collected, 2));
+                return max(0.0, round($centerPrice - $uncollectedDevFee - $collected, 2));
             }
         }
 
         $outstanding = $this->outstandingFor($booking);
-        $devFee = $this->shareLookup->devFee($booking->service_id);
 
-        return $outstanding > 0.0 ? max(0.0, round($outstanding - $devFee, 2)) : 0.0;
+        return max(0.0, round($outstanding - $uncollectedDevFee, 2));
     }
 
     /**
@@ -549,28 +667,39 @@ class DoctorClaimsService
      */
     public function isWrittenOff(object $booking): bool
     {
-        $status = $booking->status instanceof BackedEnum ? $booking->status->value : (string) $booking->status;
-        $payStatus = $booking->pay_status instanceof BackedEnum ? $booking->pay_status->value : (string) $booking->pay_status;
-        $payMethod = $booking->pay_method instanceof BackedEnum ? $booking->pay_method->value : (string) $booking->pay_method;
+        $payStatus = $booking->pay_status instanceof PayStatus ? $booking->pay_status : PayStatus::tryFrom((string) $booking->pay_status);
 
-        return $status !== 'cancelled'
-            && $payStatus === 'paid'
+        return ! $this->isCancelled($booking)
+            && $payStatus === PayStatus::Paid
             && (float) $booking->paid_amount <= 0
-            && ! (PayMethod::tryFrom($payMethod)?->isThirdParty() ?? true);
+            && ! $this->isThirdPartyRow($booking);
+    }
+
+    private function isCancelled(object $booking): bool
+    {
+        return (string) $booking->status === CancelledState::$name;
+    }
+
+    private function isThirdPartyRow(object $booking): bool
+    {
+        $payMethod = $booking->pay_method instanceof PayMethod ? $booking->pay_method : PayMethod::tryFrom((string) $booking->pay_method);
+
+        return $payMethod?->isThirdParty() ?? true;
     }
 
     /**
-     * total_claims is the period's dues after the doctor's debt deduction:
-     * gross_claims (sum of every case's full share) minus debt_deducted (the
-     * debt of the period's own written-off cases, capped at the dues). The
-     * debt never carries over: once the period is paid it starts afresh.
+     * total_claims is the period's dues after the doctor's debt:
+     * gross_claims (sum of every case's share) minus debt_deducted (the debt
+     * of the period's own uncollected cases). Both it and net_due go below
+     * zero when the doctor owes the hospital — a debt above the dues, or a
+     * payout above them — and what is owed carries over to the next payouts
+     * (see payable()).
      */
     private function buildClaimsResult(Doctor $doctor, ?string $from, ?string $to, float $grossTotal, float $periodDebt, array $rows): array
     {
         $grossTotal = round($grossTotal, 2);
         $periodDebt = round($periodDebt, 2);
-        $debtDeducted = round(min($grossTotal, $periodDebt), 2);
-        $total = round($grossTotal - $debtDeducted, 2);
+        $total = round($grossTotal - $periodDebt, 2);
 
         $paymentRecords = $this->paymentsForPeriod($doctor->id, $from, $to)
             ->orderByDesc('paid_at')
@@ -588,10 +717,10 @@ class DoctorClaimsService
             'period_from' => $from,
             'period_to' => $to,
             'gross_claims' => $grossTotal,
-            'debt_deducted' => $debtDeducted,
+            'debt_deducted' => $periodDebt,
             'total_claims' => $total,
             'paid_amount' => $alreadyPaid,
-            'net_due' => max(0, $total - $alreadyPaid),
+            'net_due' => round($total - $alreadyPaid, 2),
             'rows' => $rows,
             'payments' => $paymentRecords->map(fn ($p) => [
                 'id' => $p->id,
@@ -601,6 +730,28 @@ class DoctorClaimsService
                 'notes' => $p->notes,
                 'treasury_entry_id' => $p->treasury_entry_id,
             ])->values()->toArray(),
+        ];
+    }
+
+    /**
+     * The most that may be paid to the doctor for a period: never more than
+     * the period still owes them, nor than they are owed overall — so a debt
+     * or an overpayment from another period comes off this one, and a part
+     * of an already paid month is not paid again.
+     *
+     * @return array{net_due: float, overall_net_due: float, payable: float}
+     */
+    public function payable(string $doctorId, ?string $from, ?string $to): array
+    {
+        $netDue = $this->calculateClaims($doctorId, $from, $to)['net_due'];
+        $overallNetDue = $from === null && $to === null
+            ? $netDue
+            : $this->calculateClaims($doctorId, null, null)['net_due'];
+
+        return [
+            'net_due' => $netDue,
+            'overall_net_due' => $overallNetDue,
+            'payable' => max(0.0, min($netDue, $overallNetDue)),
         ];
     }
 

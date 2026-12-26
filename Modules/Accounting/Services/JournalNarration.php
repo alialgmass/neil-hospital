@@ -35,6 +35,14 @@ final class JournalNarration
         return Str::limit(implode(' — ', $parts), self::MAX_LENGTH, '…');
     }
 
+    /** Add a note at the end of a بيان, shortening the بيان rather than the note. */
+    public static function append(string $narration, string $note): string
+    {
+        $suffix = " — {$note}";
+
+        return Str::limit($narration, self::MAX_LENGTH - mb_strlen($suffix) - 1, '…').$suffix;
+    }
+
     public static function money(float|int|string|null $amount): string
     {
         return number_format((float) $amount, 2, '.', ',').' ج';

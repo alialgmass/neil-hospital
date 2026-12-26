@@ -9,7 +9,7 @@ use Modules\Accounting\Enums\Subledger;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\SubledgerAccountResolver;
 use Modules\Booking\Models\Booking;
-use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorPayment;
 
@@ -22,7 +22,7 @@ use Modules\Doctor\Models\DoctorPayment;
  * The ledger's lines on the payable account fall into three kinds:
  *  - accrual: the booking's dues (DOCTOR_SHIFT / INSURANCE_DOCTOR_PAYMENT,
  *    and their reversals), referenced by the booking's file number;
- *  - debt: the doctor's debt deducted at payout (doctor_debt_deduction);
+ *  - debt: what the doctor's uncollected cases cost (doctor_debt_deduction);
  *  - payout: everything else (doctor payments, treasury vouchers, manual entries).
  * Opening balances are reported apart and left out of the comparison.
  */
@@ -69,11 +69,16 @@ class DoctorLedgerAuditService
         $lines = $accountId ? $this->classifiedLines($accountId, $from, $to) : collect();
 
         $accrualByFile = $lines->where('kind', 'accrual')->groupBy('reference')->map(fn (Collection $group) => round($group->sum('credit'), 2));
-        $debt = round($lines->where('kind', 'debt')->sum('credit'), 2);
-        $ledgerDues = round($accrualByFile->sum() + $debt, 2);
+        $debtByFile = $lines->where('kind', 'debt')->groupBy('reference')->map(fn (Collection $group) => round($group->sum('credit'), 2));
+        $ledgerDues = round($accrualByFile->sum() + $debtByFile->sum(), 2);
         $ledgerPaid = round(-$lines->where('kind', 'payout')->sum('credit'), 2);
 
         $screenByFile = collect($claims['rows'])->groupBy('file_no')->map(fn (Collection $group) => round($group->sum('dr_share'), 2));
+
+        $screenDebtByFile = collect($claims['rows'])
+            ->groupBy('file_no')
+            ->map(fn (Collection $group) => -round($group->sum(fn (array $row): float => (float) ($row['debt_incurred'] ?? 0)), 2))
+            ->filter();
 
         // Cases the screen already counts but the ledger only accrues later
         // (cash not collected yet, surgery or insurance not completed) are
@@ -96,7 +101,10 @@ class DoctorLedgerAuditService
             'ledger_paid' => $ledgerPaid,
             'paid_gap' => round($ledgerPaid - (float) $claims['paid_amount'], 2),
             'opening_balance' => round($lines->where('kind', 'opening')->sum('credit'), 2),
-            'booking_gaps' => $this->bookingGaps($screenByFile, $accrualByFile),
+            'booking_gaps' => $this->bookingGaps(
+                $this->sumByFile($screenByFile, $screenDebtByFile),
+                $this->sumByFile($accrualByFile, $debtByFile),
+            ),
             'payouts_outside_payments' => $this->payoutsOutsidePayments($lines),
             'payments_without_ledger' => $this->paymentsWithoutLedger($doctor, $from, $to),
             'duplicate_payments' => $this->duplicatePayments($doctor, $from, $to),
@@ -114,8 +122,8 @@ class DoctorLedgerAuditService
 
     /**
      * Every line on the payable account in the period, signed as a credit
-     * (positive = owed to the doctor), tagged with its kind. Accrual lines
-     * are dated by their booking's visit date, like the claims screen.
+     * (positive = owed to the doctor), tagged with its kind. Accrual and debt
+     * lines are dated by their booking's visit date, like the claims screen.
      *
      * @return Collection<int, array{id: string, date: string, credit: float, kind: string, source: string, reference: string|null, description: string|null, reversal_of_id: string|null}>
      */
@@ -139,7 +147,7 @@ class DoctorLedgerAuditService
             ->map(function (JournalEntry $entry) use ($accountId, $originals, $visitDates, $referenceOf): array {
                 $kind = $this->kindOf($originals->get($entry->reversal_of_id) ?? $entry);
                 $reference = $referenceOf($entry);
-                $date = $kind === 'accrual' && $visitDates->has($reference)
+                $date = in_array($kind, ['accrual', 'debt'], true) && $visitDates->has($reference)
                     ? substr((string) $visitDates[$reference], 0, 10)
                     : $entry->date->toDateString();
                 $amount = (float) $entry->amount;
@@ -159,13 +167,28 @@ class DoctorLedgerAuditService
             ->values();
     }
 
+    /**
+     * @param  Collection<string, float>  $dues
+     * @param  Collection<string, float>  $debts  negative amounts
+     * @return Collection<string, float>
+     */
+    private function sumByFile(Collection $dues, Collection $debts): Collection
+    {
+        return $dues->keys()
+            ->merge($debts->keys())
+            ->unique()
+            ->mapWithKeys(fn (string $fileNo): array => [
+                $fileNo => round((float) ($dues[$fileNo] ?? 0) + (float) ($debts[$fileNo] ?? 0), 2),
+            ]);
+    }
+
     private function kindOf(JournalEntry $entry): string
     {
         if ($entry->source === JournalSource::OPENING_BALANCE) {
             return 'opening';
         }
 
-        if (str_starts_with((string) $entry->idempotency_key, PostDoctorDebtDeductionAction::KEY_PREFIX.':')) {
+        if (str_starts_with((string) $entry->idempotency_key, SyncDoctorDebtAction::KEY_PREFIX.':')) {
             return 'debt';
         }
 

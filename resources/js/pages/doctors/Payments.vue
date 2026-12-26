@@ -125,14 +125,16 @@ function openAdd() {
     showAdd.value = true;
 }
 
-// The doctor's net due for the chosen period: a payout may not exceed it.
-const netDue = ref<number | null>(null);
+// What may be paid to the doctor for the chosen period: a payout may not exceed it.
+const payable = ref<number | null>(null);
+const netDue = ref(0);
+const overallNetDue = ref(0);
 const unpostedDebt = ref(0);
 const loadingNetDue = ref(false);
 let netDueRequest = 0;
 
 async function loadNetDue() {
-    netDue.value = null;
+    payable.value = null;
     unpostedDebt.value = 0;
 
     if (!addForm.doctor_id) {
@@ -159,7 +161,9 @@ async function loadNetDue() {
 
         if (response.ok && requestNo === netDueRequest) {
             const body = await response.json();
+            payable.value = Number(body.payable);
             netDue.value = Number(body.net_due);
+            overallNetDue.value = Number(body.overall_net_due);
             unpostedDebt.value = Number(body.unposted_debt);
         }
     } finally {
@@ -178,15 +182,15 @@ const amountError = computed(() => {
     const amount = Number(addForm.amount);
 
     if (
-        netDue.value === null ||
+        payable.value === null ||
         addForm.amount === '' ||
         Number.isNaN(amount)
     ) {
         return null;
     }
 
-    if (amount > netDue.value + 0.001) {
-        return `المبلغ أكبر من صافي المستحق للطبيب عن الفترة (${fmt(netDue.value)} ج). لا يمكن صرف أكثر من المستحق.`;
+    if (amount > payable.value + 0.001) {
+        return `المبلغ أكبر من المتاح صرفه للطبيب (${fmt(payable.value)} ج). لا يمكن صرف أكثر من المستحق.`;
     }
 
     if (amount <= 0 && unpostedDebt.value <= 0) {
@@ -213,6 +217,11 @@ const methodLabels: Record<string, string> = {
     cash: 'نقدي',
     transfer: 'تحويل',
 };
+
+/** Paid or owed more than the dues: the rest is the doctor's debt to the hospital. */
+function fmtNet(n: number) {
+    return n < 0 ? `مدين للمستشفى ${fmt(-n)} ج` : `${fmt(n)} ج`;
+}
 
 function fmt(n: number) {
     return Number(n).toLocaleString('en-US', { minimumFractionDigits: 2 });
@@ -361,7 +370,7 @@ function fmt(n: number) {
                         v-model.number="addForm.amount"
                         type="number"
                         min="0"
-                        :max="netDue ?? undefined"
+                        :max="payable ?? undefined"
                         step="0.01"
                         class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none"
                         :class="{ 'border-hospital-danger': amountError }"
@@ -371,10 +380,16 @@ function fmt(n: number) {
                         class="mt-1 text-xs text-hospital-text-3"
                     >
                         {{
-                            loadingNetDue || netDue === null
+                            loadingNetDue || payable === null
                                 ? 'جارٍ حساب صافي المستحق...'
-                                : `صافي المستحق عن الفترة: ${fmt(netDue)} ج`
+                                : `صافي الفترة: ${fmtNet(netDue)} — المتاح للصرف: ${fmt(payable)} ج`
                         }}
+                    </p>
+                    <p
+                        v-if="payable !== null && payable < netDue"
+                        class="mt-1 text-xs text-hospital-warning"
+                    >
+                        الصافي على كل الفترات: {{ fmtNet(overallNetDue) }}
                     </p>
                     <p
                         v-if="amountError"

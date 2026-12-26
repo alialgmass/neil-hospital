@@ -5,6 +5,7 @@ namespace Modules\Accounting\Services;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Enums\AccountCode;
@@ -22,6 +23,7 @@ class JournalService
         private readonly JournalRepositoryInterface $journalRepository,
         private readonly AccountResolver $accountResolver,
         private readonly CashTreasuryMirror $cashTreasuryMirror,
+        private readonly MonthlySettlementService $monthlySettlement,
     ) {}
 
     public function list(array $filters = [], int $perPage = 30): LengthAwarePaginator
@@ -51,7 +53,11 @@ class JournalService
      * exists, the existing entry is returned unchanged (no-op) instead of
      * creating a duplicate.
      *
-     * @throws AccountingException
+     * Nothing is ever posted into a closed month: a hand-dated entry (manual
+     * or treasury voucher) is refused, anything the system posts — reversals
+     * included — is dated in the open month instead.
+     *
+     * @throws AccountingException|ValidationException
      */
     public function record(array $data): JournalEntry
     {
@@ -84,6 +90,8 @@ class JournalService
             $this->guardInsuranceDoctorFees($debit, $source);
             $this->guardDoctorPayables($debit, $credit, $source);
         }
+
+        $data = $this->keepOutOfClosedMonths($data, $source);
 
         // Not journal columns: they only shape the entry's treasury row.
         $bookingId = $data['booking_id'] ?? null;
@@ -271,6 +279,31 @@ class JournalService
         if ($debit->code === AccountCode::INSURANCE_DOCTOR_FEES->value && $source !== JournalSource::INSURANCE_DOCTOR_PAYMENT) {
             throw new AccountingException('أتعاب أطباء التأمين (5130) تُرحّل فقط من دورة التأمين بعد إثبات إيراد المطالبة.');
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException
+     */
+    private function keepOutOfClosedMonths(array $data, ?JournalSource $source): array
+    {
+        $date = Carbon::parse($data['date'])->toDateString();
+
+        if (! $this->monthlySettlement->isDateLocked($date)) {
+            return $data;
+        }
+
+        if (empty($data['reversal_of_id']) && in_array($source, [JournalSource::MANUAL, JournalSource::TREASURY_MANUAL], true)) {
+            $this->monthlySettlement->assertDateOpen($date);
+        }
+
+        return [
+            ...$data,
+            'date' => $this->monthlySettlement->openPostingDate($date),
+            'description' => JournalNarration::append((string) ($data['description'] ?? ''), "يخص {$date} (شهر مقفل)"),
+        ];
     }
 
     private function adjustBalance(string $accountId, float $amount, AccountNature $side): void

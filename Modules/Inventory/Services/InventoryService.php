@@ -5,7 +5,11 @@ namespace Modules\Inventory\Services;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Actions\AutoPostStockAdjustmentAction;
+use Modules\Inventory\Actions\RecordStockMovementAction;
 use Modules\Inventory\Enums\InvoiceStatus;
+use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\PurchaseInvoice;
 use Modules\Inventory\Models\StockPermit;
@@ -14,6 +18,11 @@ use Modules\Inventory\Models\Supplier;
 
 class InventoryService
 {
+    public function __construct(
+        private readonly RecordStockMovementAction $recordMovement,
+        private readonly AutoPostStockAdjustmentAction $autoPostAdjustment,
+    ) {}
+
     /**
      * List inventory items with filters.
      */
@@ -76,9 +85,26 @@ class InventoryService
         return PurchaseInvoice::whereIn('status', [InvoiceStatus::Unpaid, InvoiceStatus::Partial])->count();
     }
 
+    /**
+     * Create an item; a starting quantity is opening stock, so it is recorded
+     * as a movement and posted at cost (Dr 1051 / Cr 3020).
+     *
+     * @param  array<string, mixed>  $data
+     */
     public function create(array $data): InventoryItem
     {
-        return InventoryItem::create($data);
+        $quantity = (float) ($data['quantity'] ?? 0);
+
+        return DB::transaction(function () use ($data, $quantity): InventoryItem {
+            $item = InventoryItem::create([...$data, 'quantity' => $quantity]);
+
+            if ($quantity > 0) {
+                $movement = $this->recordMovement->execute($item, StockMovementType::Opening, $quantity, (float) $item->unit_cost, $item, null, ['note' => 'رصيد افتتاحي']);
+                $this->autoPostAdjustment->execute($movement, $item);
+            }
+
+            return $item;
+        });
     }
 
     public function update(string $id, array $data): InventoryItem

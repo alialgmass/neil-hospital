@@ -145,7 +145,7 @@ class InventoryItemActivationTest extends TestCase
             ->assertJsonPath('0.name', 'شاش فعال');
 
         $this->actingAs($this->storeKeeper)
-            ->get('/item-sales')
-            ->assertInertia(fn ($page) => $page->has('selectableItems', 1)->where('selectableItems.0.name', 'شاش فعال'));
+            ->get('/stock-permits')
+            ->assertInertia(fn ($page) => $page->has('items', 1)->where('items.0.name', 'شاش فعال'));
     }
 }

@@ -26,6 +26,7 @@ use Modules\Booking\Services\BookingService;
 use Modules\Booking\Services\CallCenterService;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Booking\States\CompletedState;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\MedicalRecord\Services\MedicalRecordDashboardService;
 use Modules\Surgery\Services\SurgeryService;
@@ -126,10 +127,12 @@ class BookingController extends Controller
         string $id,
         SyncDoctorEntitlementAction $syncDoctorEntitlement,
         AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
+        SyncDoctorDebtAction $syncDoctorDebt,
     ): RedirectResponse {
         $booking = $this->bookingRepository->findOrFail($id);
 
         $syncDoctorEntitlement->onBookingDeleted($booking);
+        $syncDoctorDebt->release($booking);
 
         $autoPostInsuranceClaim->reverseForBooking($booking->id, 'حذف الحجز');
 

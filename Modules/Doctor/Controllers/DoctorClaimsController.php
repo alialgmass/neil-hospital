@@ -8,8 +8,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
-use Modules\Doctor\Actions\PostDoctorDebtDeductionAction;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Http\Requests\RecordDoctorPaymentRequest;
 use Modules\Doctor\Services\DoctorClaimsService;
 
@@ -18,7 +18,7 @@ class DoctorClaimsController extends Controller
     public function __construct(
         private readonly DoctorClaimsService $claimsService,
         private readonly RecordDoctorPaymentAction $recordPayment,
-        private readonly PostDoctorDebtDeductionAction $postDoctorDebtDeduction,
+        private readonly SyncDoctorDebtAction $syncDoctorDebt,
     ) {}
 
     public function index(): Response
@@ -42,9 +42,14 @@ class DoctorClaimsController extends Controller
         $claims = $doctorId ? $this->claimsService->calculateClaims($doctorId, $from, $to) : null;
 
         if ($claims !== null) {
-            // Debt the period still has to book: offered as a zero-amount settlement when nothing is due in cash.
+            // What may be paid now: less than the period's net due when the doctor owes from another period.
+            $limits = $this->claimsService->payable($doctorId, $from, $to);
+            $claims['overall_net_due'] = $limits['overall_net_due'];
+            $claims['payable'] = $limits['payable'];
+
+            // Debt from before debts were booked as they arise: offered as a zero-amount settlement when nothing is due in cash.
             $claims['unposted_debt'] = $from && $to
-                ? $this->postDoctorDebtDeduction->unpostedDebt($doctorId, $from, $to)
+                ? $this->syncDoctorDebt->unpostedDebt($doctorId, $from, $to)
                 : 0.0;
         }
 
@@ -69,12 +74,11 @@ class DoctorClaimsController extends Controller
 
         $from = $data['from'] ?? null;
         $to = $data['to'] ?? null;
-        $claims = $this->claimsService->calculateClaims($data['doctor_id'], $from, $to);
 
         return response()->json([
-            'net_due' => (float) $claims['net_due'],
+            ...$this->claimsService->payable($data['doctor_id'], $from, $to),
             'unposted_debt' => $from && $to
-                ? $this->postDoctorDebtDeduction->unpostedDebt($data['doctor_id'], $from, $to)
+                ? $this->syncDoctorDebt->unpostedDebt($data['doctor_id'], $from, $to)
                 : 0.0,
         ]);
     }

@@ -5,8 +5,12 @@ namespace Modules\Doctor\Actions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Modules\Accounting\Actions\AutoPostDoctorDuesAction;
+use Modules\Accounting\Enums\AccountCode;
+use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
+use Modules\Accounting\Services\AccountResolver;
+use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Models\Booking;
@@ -23,16 +27,20 @@ use Modules\Doctor\Services\DoctorClaimsService;
  *
  * The target is the doctor's share of the whole paid amount, computed exactly
  * like PayBookingController does for payments (as a single first payment),
- * in full: the doctor's debt is computed per period and deducted when
- * their dues are paid out (PostDoctorDebtDeductionAction), never here.
- * When the posted dues differ, they are reversed and the target is reposted.
+ * in full. When the posted dues differ, they are reversed and the target is
+ * reposted. What the case puts on the doctor (SyncDoctorDebtAction) and the
+ * supplies sold to them out of their share (4070) are kept in step with it.
  */
 class SyncBookingDoctorDuesAction
 {
+    public const SUPPLIES_KEY_PREFIX = 'supplies_sale';
+
     public function __construct(
         private readonly DoctorClaimsService $doctorClaimsService,
         private readonly AutoPostDoctorDuesAction $autoPostDoctorDues,
         private readonly JournalService $journalService,
+        private readonly SyncDoctorDebtAction $syncDoctorDebt,
+        private readonly AccountResolver $accountResolver,
     ) {}
 
     /**
@@ -71,7 +79,7 @@ class SyncBookingDoctorDuesAction
                     return;
                 }
 
-                if ((float) $booking->paid_amount > 0) {
+                if ((float) $booking->paid_amount > 0 || $this->doctorClaimsService->isWrittenOff($booking)) {
                     $this->execute($booking);
                 }
             }));
@@ -94,6 +102,8 @@ class SyncBookingDoctorDuesAction
 
     public function execute(Booking $booking): void
     {
+        $this->syncDoctorDebt->execute($booking);
+
         if (DoctorEntitlement::where('booking_id', $booking->id)
             ->where('status', EntitlementStatus::Settled)
             ->exists()) {
@@ -108,6 +118,8 @@ class SyncBookingDoctorDuesAction
         $liveEntries = $this->liveDuesEntries($booking);
 
         $doctor = $booking->doctor_id ? Doctor::find($booking->doctor_id) : null;
+        $this->syncSuppliesSale($booking, $doctor);
+
         $target = $this->targetDues($booking, $doctor);
         $posted = round((float) $liveEntries->sum('amount'), 2);
 
@@ -145,10 +157,66 @@ class SyncBookingDoctorDuesAction
     }
 
     /**
+     * The supplies of a surgery are sold to its doctor: they come off the
+     * doctor's share, so the share accrued is already net of them. Recording
+     * the sale (Dr doctor fees / Cr 4070) shows the full fee as an expense
+     * and the supplies as revenue — neither the doctor's payable nor the net
+     * profit changes.
+     */
+    private function syncSuppliesSale(Booking $booking, ?Doctor $doctor): void
+    {
+        $target = $doctor !== null ? $this->doctorClaimsService->suppliesWithheld($booking) : 0.0;
+        $entries = $this->suppliesSaleEntries($booking);
+        $live = (clone $entries)->whereNull('reversed_at')->get();
+
+        if (round((float) $live->sum('amount'), 2) === $target) {
+            return;
+        }
+
+        foreach ($live as $entry) {
+            $this->journalService->reverse(
+                entry: $entry,
+                reversalSource: JournalSource::DOCTOR_SHIFT,
+                reference: $booking->file_no,
+                description: "عكس بيع مستلزمات لطبيب العملية — ملف: {$booking->file_no}",
+                date: $entry->date->toDateString(),
+            );
+        }
+
+        if ($target <= 0) {
+            return;
+        }
+
+        $this->journalService->record([
+            'date' => $booking->visit_date?->toDateString() ?? today()->toDateString(),
+            'description' => JournalNarration::make('بيع مستلزمات لطبيب العملية (مخصومة من نصيبه)', [
+                'الطبيب' => $doctor->name,
+                'ملف' => $booking->file_no,
+                'المريض' => $booking->patient_name,
+                'المبلغ' => JournalNarration::money($target),
+            ]),
+            'debit_account_id' => $this->accountResolver->id(AccountCode::doctorExpenseCode($booking->dept)),
+            'credit_account_id' => $this->accountResolver->id(AccountCode::SUPPLIES_SALE_REVENUE),
+            'amount' => $target,
+            'source' => JournalSource::DOCTOR_SHIFT,
+            'reference' => $booking->file_no,
+            'idempotency_key' => self::SUPPLIES_KEY_PREFIX.":{$booking->file_no}:".(clone $entries)->count().":{$target}",
+            'cost_center' => CostCenter::forDepartment($booking->dept),
+        ]);
+    }
+
+    /** @return Builder<JournalEntry> */
+    private function suppliesSaleEntries(Booking $booking): Builder
+    {
+        return JournalEntry::where('reference', $booking->file_no)
+            ->where('idempotency_key', 'like', self::SUPPLIES_KEY_PREFIX.":{$booking->file_no}:%");
+    }
+
+    /**
      * What execute() would align a cash booking's dues to, without writing:
      * null when the booking's dues are not accrued through this action.
      *
-     * @return array{posted: float, target: float, misposted: bool}|null
+     * @return array{posted: float, target: float, misposted: bool, supplies_posted: float, supplies_target: float}|null
      */
     public function preview(Booking $booking): ?array
     {
@@ -170,6 +238,8 @@ class SyncBookingDoctorDuesAction
             'posted' => round((float) $liveEntries->sum('amount'), 2),
             'target' => $this->targetDues($booking, $doctor),
             'misposted' => $this->isPostedToAnotherDoctor($liveEntries, $doctor),
+            'supplies_posted' => round((float) $this->suppliesSaleEntries($booking)->whereNull('reversed_at')->sum('amount'), 2),
+            'supplies_target' => $doctor !== null ? $this->doctorClaimsService->suppliesWithheld($booking) : 0.0,
         ];
     }
 
