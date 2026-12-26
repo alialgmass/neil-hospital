@@ -573,427 +573,428 @@ onMounted(() => {
 </script>
 
 <template>
-    <div v-if="canUseAssistant" class="assistant-root">
-        <transition name="assistant-fade">
-            <section
-                v-if="open"
-                class="assistant-panel"
-                aria-label="المساعد الذكي"
-            >
-                <header class="assistant-header">
-                    <div class="assistant-title">
-                        <span class="assistant-avatar"
-                            ><Sparkles class="h-4 w-4"
-                        /></span>
-                        <div>
-                            <p class="assistant-name">المساعد الذكي</p>
-                            <p class="assistant-sub">
-                                بحث، مستحقات الأطباء، تقارير وأكثر
-                            </p>
+    <div v-if="canUseAssistant" class="border-t border-white/8 py-2">
+        <!-- Teleported so the panel is not trapped in the sidebar's stacking context. -->
+        <Teleport to="body">
+            <transition name="assistant-fade">
+                <section
+                    v-if="open"
+                    class="assistant-panel"
+                    aria-label="المساعد الذكي"
+                >
+                    <header class="assistant-header">
+                        <div class="assistant-title">
+                            <span class="assistant-avatar"
+                                ><Sparkles class="h-4 w-4"
+                            /></span>
+                            <div>
+                                <p class="assistant-name">المساعد الذكي</p>
+                                <p class="assistant-sub">
+                                    بحث، مستحقات الأطباء، تقارير وأكثر
+                                </p>
+                            </div>
+                        </div>
+                        <div class="assistant-header-actions">
+                            <button
+                                type="button"
+                                class="assistant-close"
+                                :class="{ 'is-active': showHistory }"
+                                title="المحادثات السابقة"
+                                @click="toggleHistory"
+                            >
+                                <History class="h-4 w-4" />
+                            </button>
+                            <button
+                                type="button"
+                                class="assistant-close"
+                                title="محادثة جديدة"
+                                @click="startNewConversation"
+                            >
+                                <Plus class="h-4 w-4" />
+                            </button>
+                            <button
+                                type="button"
+                                class="assistant-close"
+                                title="إغلاق"
+                                @click="open = false"
+                            >
+                                <X class="h-4 w-4" />
+                            </button>
+                        </div>
+                    </header>
+
+                    <div v-if="showHistory" class="assistant-body">
+                        <p class="assistant-history-title">المحادثات السابقة</p>
+                        <p v-if="loadingHistory" class="assistant-typing">
+                            جارٍ التحميل…
+                        </p>
+                        <p
+                            v-else-if="conversations.length === 0"
+                            class="assistant-history-empty"
+                        >
+                            لا توجد محادثات سابقة.
+                        </p>
+                        <div
+                            v-for="conversation in conversations"
+                            :key="conversation.id"
+                            class="assistant-history-row"
+                            :class="{
+                                'is-current': conversation.id === session.id,
+                            }"
+                        >
+                            <button
+                                type="button"
+                                class="assistant-history-open"
+                                :disabled="loadingConversation"
+                                @click="loadConversation(conversation.id)"
+                            >
+                                <span class="assistant-history-name">{{
+                                    conversation.title
+                                }}</span>
+                                <span class="assistant-history-date">{{
+                                    formatWhen(conversation.updated_at)
+                                }}</span>
+                            </button>
+                            <button
+                                type="button"
+                                class="assistant-history-delete"
+                                title="حذف"
+                                @click="removeConversation(conversation)"
+                            >
+                                <Trash2 class="h-3.5 w-3.5" />
+                            </button>
                         </div>
                     </div>
-                    <div class="assistant-header-actions">
-                        <button
-                            type="button"
-                            class="assistant-close"
-                            :class="{ 'is-active': showHistory }"
-                            title="المحادثات السابقة"
-                            @click="toggleHistory"
-                        >
-                            <History class="h-4 w-4" />
-                        </button>
-                        <button
-                            type="button"
-                            class="assistant-close"
-                            title="محادثة جديدة"
-                            @click="startNewConversation"
-                        >
-                            <Plus class="h-4 w-4" />
-                        </button>
-                        <button
-                            type="button"
-                            class="assistant-close"
-                            title="إغلاق"
-                            @click="open = false"
-                        >
-                            <X class="h-4 w-4" />
-                        </button>
-                    </div>
-                </header>
 
-                <div v-if="showHistory" class="assistant-body">
-                    <p class="assistant-history-title">المحادثات السابقة</p>
-                    <p v-if="loadingHistory" class="assistant-typing">
-                        جارٍ التحميل…
-                    </p>
-                    <p
-                        v-else-if="conversations.length === 0"
-                        class="assistant-history-empty"
-                    >
-                        لا توجد محادثات سابقة.
-                    </p>
                     <div
-                        v-for="conversation in conversations"
-                        :key="conversation.id"
-                        class="assistant-history-row"
-                        :class="{
-                            'is-current': conversation.id === session.id,
-                        }"
+                        v-else
+                        ref="scroller"
+                        class="assistant-body"
+                        @scroll.passive="onScroll"
                     >
-                        <button
-                            type="button"
-                            class="assistant-history-open"
-                            :disabled="loadingConversation"
-                            @click="loadConversation(conversation.id)"
+                        <div
+                            v-if="messages.length === 0 && !loadingConversation"
+                            class="assistant-empty"
                         >
-                            <span class="assistant-history-name">{{
-                                conversation.title
-                            }}</span>
-                            <span class="assistant-history-date">{{
-                                formatWhen(conversation.updated_at)
-                            }}</span>
-                        </button>
-                        <button
-                            type="button"
-                            class="assistant-history-delete"
-                            title="حذف"
-                            @click="removeConversation(conversation)"
-                        >
-                            <Trash2 class="h-3.5 w-3.5" />
-                        </button>
-                    </div>
-                </div>
-
-                <div
-                    v-else
-                    ref="scroller"
-                    class="assistant-body"
-                    @scroll.passive="onScroll"
-                >
-                    <div
-                        v-if="messages.length === 0 && !loadingConversation"
-                        class="assistant-empty"
-                    >
-                        <Bot class="h-8 w-8" />
-                        <p>
-                            مرحبًا! اسألني عن مريض أو حجز، مستحقات طبيب، إيرادات
-                            الأقسام، رصيد الخزينة، أو اطلب تقريرًا.
+                            <Bot class="h-8 w-8" />
+                            <p>
+                                مرحبًا! اسألني عن مريض أو حجز، مستحقات طبيب،
+                                إيرادات الأقسام، رصيد الخزينة، أو اطلب تقريرًا.
+                            </p>
+                        </div>
+                        <p v-if="loadingConversation" class="assistant-typing">
+                            جارٍ تحميل المحادثة…
                         </p>
-                    </div>
-                    <p v-if="loadingConversation" class="assistant-typing">
-                        جارٍ تحميل المحادثة…
-                    </p>
 
-                    <div
-                        v-for="message in messages"
-                        :key="message.id"
-                        class="assistant-msg"
-                        :class="
-                            message.role === 'user'
-                                ? 'assistant-msg-user'
-                                : 'assistant-msg-bot'
-                        "
-                    >
-                        <template
-                            v-for="(part, index) in message.parts"
-                            :key="partKey(part, index)"
+                        <div
+                            v-for="message in messages"
+                            :key="message.id"
+                            class="assistant-msg"
+                            :class="
+                                message.role === 'user'
+                                    ? 'assistant-msg-user'
+                                    : 'assistant-msg-bot'
+                            "
                         >
-                            <template v-if="part.type === 'text' && part.text">
-                                <p
-                                    v-if="message.role === 'user'"
-                                    class="assistant-text"
-                                >
-                                    {{ part.text }}
-                                </p>
-                                <!-- eslint-disable vue/no-v-html -- renderMarkdown escapes the text before adding its own tags -->
-                                <div
-                                    v-else
-                                    class="assistant-md"
-                                    v-html="renderMarkdown(part.text)"
-                                ></div>
-                                <!-- eslint-enable vue/no-v-html -->
-                            </template>
-
-                            <div
-                                v-else-if="part.type.startsWith('tool-')"
-                                class="assistant-tool"
+                            <template
+                                v-for="(part, index) in message.parts"
+                                :key="partKey(part, index)"
                             >
-                                <div class="assistant-tool-head">
-                                    <span class="assistant-tool-name">{{
-                                        toolLabel(part)
-                                    }}</span>
-                                    <span class="assistant-tool-state">{{
-                                        toolStatus(part)
-                                    }}</span>
-                                </div>
-                                <template v-if="isChoiceTool(part)">
+                                <template
+                                    v-if="part.type === 'text' && part.text"
+                                >
                                     <p
-                                        v-if="part.input?.question"
-                                        class="assistant-tool-reason"
+                                        v-if="message.role === 'user'"
+                                        class="assistant-text"
                                     >
-                                        {{ part.input.question }}
+                                        {{ part.text }}
                                     </p>
-                                    <p
-                                        v-if="
-                                            part.state === 'approval-requested'
-                                        "
-                                        class="assistant-tool-hint"
-                                    >
-                                        اختر من القائمة لعرض الخيارات.
-                                    </p>
-                                    <p
-                                        v-else-if="choiceSummary(part)"
-                                        class="assistant-tool-choice"
-                                    >
-                                        تم الاختيار: {{ choiceSummary(part) }}
-                                    </p>
+                                    <!-- eslint-disable vue/no-v-html -- renderMarkdown escapes the text before adding its own tags -->
+                                    <div
+                                        v-else
+                                        class="assistant-md"
+                                        v-html="renderMarkdown(part.text)"
+                                    ></div>
+                                    <!-- eslint-enable vue/no-v-html -->
                                 </template>
-                                <template v-else>
+
+                                <div
+                                    v-else-if="part.type.startsWith('tool-')"
+                                    class="assistant-tool"
+                                >
+                                    <div class="assistant-tool-head">
+                                        <span class="assistant-tool-name">{{
+                                            toolLabel(part)
+                                        }}</span>
+                                        <span class="assistant-tool-state">{{
+                                            toolStatus(part)
+                                        }}</span>
+                                    </div>
+                                    <template v-if="isChoiceTool(part)">
+                                        <p
+                                            v-if="part.input?.question"
+                                            class="assistant-tool-reason"
+                                        >
+                                            {{ part.input.question }}
+                                        </p>
+                                        <p
+                                            v-if="
+                                                part.state ===
+                                                'approval-requested'
+                                            "
+                                            class="assistant-tool-hint"
+                                        >
+                                            اختر من القائمة لعرض الخيارات.
+                                        </p>
+                                        <p
+                                            v-else-if="choiceSummary(part)"
+                                            class="assistant-tool-choice"
+                                        >
+                                            تم الاختيار:
+                                            {{ choiceSummary(part) }}
+                                        </p>
+                                    </template>
+                                    <template v-else>
+                                        <p
+                                            v-if="
+                                                part.state ===
+                                                'approval-requested'
+                                            "
+                                            class="assistant-tool-reason"
+                                        >
+                                            {{
+                                                part.approval?.requestReason ||
+                                                'هذه العملية تتطلب موافقتك قبل التنفيذ.'
+                                            }}
+                                        </p>
+                                        <div
+                                            v-if="
+                                                part.state ===
+                                                    'approval-requested' &&
+                                                part.approval
+                                            "
+                                            class="assistant-approval"
+                                        >
+                                            <button
+                                                type="button"
+                                                class="approve-btn"
+                                                @click="approve(part, true)"
+                                            >
+                                                <Check class="h-3.5 w-3.5" />
+                                                موافقة
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="deny-btn"
+                                                @click="approve(part, false)"
+                                            >
+                                                <X class="h-3.5 w-3.5" />
+                                                رفض
+                                            </button>
+                                        </div>
+                                    </template>
                                     <p
-                                        v-if="
-                                            part.state === 'approval-requested'
-                                        "
-                                        class="assistant-tool-reason"
+                                        v-if="part.state === 'output-error'"
+                                        class="assistant-tool-error"
                                     >
                                         {{
-                                            part.approval?.requestReason ||
-                                            'هذه العملية تتطلب موافقتك قبل التنفيذ.'
+                                            part.errorText ||
+                                            'تعذّر تنفيذ الأداة.'
                                         }}
                                     </p>
-                                    <div
-                                        v-if="
-                                            part.state ===
-                                                'approval-requested' &&
-                                            part.approval
-                                        "
-                                        class="assistant-approval"
-                                    >
-                                        <button
-                                            type="button"
-                                            class="approve-btn"
-                                            @click="approve(part, true)"
-                                        >
-                                            <Check class="h-3.5 w-3.5" />
-                                            موافقة
-                                        </button>
-                                        <button
-                                            type="button"
-                                            class="deny-btn"
-                                            @click="approve(part, false)"
-                                        >
-                                            <X class="h-3.5 w-3.5" />
-                                            رفض
-                                        </button>
-                                    </div>
-                                </template>
-                                <p
-                                    v-if="part.state === 'output-error'"
-                                    class="assistant-tool-error"
-                                >
-                                    {{
-                                        part.errorText || 'تعذّر تنفيذ الأداة.'
-                                    }}
-                                </p>
-                            </div>
-                        </template>
-                    </div>
-
-                    <p v-if="isWaitingForFirstToken" class="assistant-typing">
-                        يفكر…
-                    </p>
-                    <div
-                        v-if="errorMessage"
-                        class="assistant-error"
-                        role="alert"
-                    >
-                        <p>{{ errorMessage }}</p>
-                        <a
-                            v-if="isProviderMissing && canManageAiSettings"
-                            href="/settings/ai"
-                            class="assistant-error-link"
-                        >
-                            فتح إعدادات المساعد
-                        </a>
-                    </div>
-                </div>
-
-                <form class="assistant-composer" @submit.prevent="send">
-                    <textarea
-                        v-model="input"
-                        class="assistant-input"
-                        rows="1"
-                        maxlength="4000"
-                        placeholder="اكتب سؤالك…"
-                        @keydown.enter.exact.prevent="send"
-                    ></textarea>
-                    <button
-                        v-if="isBusy"
-                        type="button"
-                        class="assistant-send assistant-stop"
-                        title="إيقاف"
-                        @click="stop"
-                    >
-                        <Square class="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                        v-else
-                        type="submit"
-                        class="assistant-send"
-                        :disabled="activeChoice !== null || input.trim() === ''"
-                    >
-                        <Send class="h-4 w-4" />
-                    </button>
-                </form>
-
-                <transition name="assistant-fade">
-                    <div
-                        v-if="activeChoice"
-                        class="assistant-choice"
-                        role="dialog"
-                        aria-modal="true"
-                        :aria-label="choiceQuestion"
-                    >
-                        <div class="assistant-choice-card">
-                            <div class="assistant-choice-head">
-                                <div>
-                                    <p class="assistant-choice-eyebrow">
-                                        اختيار مطلوب
-                                    </p>
-                                    <p class="assistant-choice-question">
-                                        {{ choiceQuestion }}
-                                    </p>
                                 </div>
-                                <button
-                                    type="button"
-                                    class="assistant-choice-close"
-                                    title="إلغاء"
-                                    @click="cancelChoice"
-                                >
-                                    <X class="h-4 w-4" />
-                                </button>
-                            </div>
+                            </template>
+                        </div>
 
-                            <div
-                                class="assistant-choice-options"
-                                role="listbox"
-                                :aria-multiselectable="isMultipleChoice"
+                        <p
+                            v-if="isWaitingForFirstToken"
+                            class="assistant-typing"
+                        >
+                            يفكر…
+                        </p>
+                        <div
+                            v-if="errorMessage"
+                            class="assistant-error"
+                            role="alert"
+                        >
+                            <p>{{ errorMessage }}</p>
+                            <a
+                                v-if="isProviderMissing && canManageAiSettings"
+                                href="/settings/ai"
+                                class="assistant-error-link"
                             >
-                                <button
-                                    v-for="option in choiceOptions"
-                                    :key="option.value"
-                                    type="button"
-                                    class="assistant-choice-option"
-                                    :class="{
-                                        'is-selected':
-                                            isMultipleChoice &&
-                                            selectedMulti.includes(
-                                                option.value,
-                                            ),
-                                    }"
-                                    role="option"
-                                    :aria-selected="
-                                        isMultipleChoice &&
-                                        selectedMulti.includes(option.value)
-                                    "
-                                    @click="
-                                        isMultipleChoice
-                                            ? toggleMulti(option.value)
-                                            : respondChoice(option.value)
-                                    "
+                                فتح إعدادات المساعد
+                            </a>
+                        </div>
+                    </div>
+
+                    <form class="assistant-composer" @submit.prevent="send">
+                        <textarea
+                            v-model="input"
+                            class="assistant-input"
+                            rows="1"
+                            maxlength="4000"
+                            placeholder="اكتب سؤالك…"
+                            @keydown.enter.exact.prevent="send"
+                        ></textarea>
+                        <button
+                            v-if="isBusy"
+                            type="button"
+                            class="assistant-send assistant-stop"
+                            title="إيقاف"
+                            @click="stop"
+                        >
+                            <Square class="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                            v-else
+                            type="submit"
+                            class="assistant-send"
+                            :disabled="
+                                activeChoice !== null || input.trim() === ''
+                            "
+                        >
+                            <Send class="h-4 w-4" />
+                        </button>
+                    </form>
+
+                    <transition name="assistant-fade">
+                        <div
+                            v-if="activeChoice"
+                            class="assistant-choice"
+                            role="dialog"
+                            aria-modal="true"
+                            :aria-label="choiceQuestion"
+                        >
+                            <div class="assistant-choice-card">
+                                <div class="assistant-choice-head">
+                                    <div>
+                                        <p class="assistant-choice-eyebrow">
+                                            اختيار مطلوب
+                                        </p>
+                                        <p class="assistant-choice-question">
+                                            {{ choiceQuestion }}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        class="assistant-choice-close"
+                                        title="إلغاء"
+                                        @click="cancelChoice"
+                                    >
+                                        <X class="h-4 w-4" />
+                                    </button>
+                                </div>
+
+                                <div
+                                    class="assistant-choice-options"
+                                    role="listbox"
+                                    :aria-multiselectable="isMultipleChoice"
                                 >
-                                    <span class="assistant-choice-row">
-                                        <span class="assistant-choice-label">{{
-                                            option.label
-                                        }}</span>
-                                        <Check
-                                            v-if="
+                                    <button
+                                        v-for="option in choiceOptions"
+                                        :key="option.value"
+                                        type="button"
+                                        class="assistant-choice-option"
+                                        :class="{
+                                            'is-selected':
                                                 isMultipleChoice &&
                                                 selectedMulti.includes(
                                                     option.value,
-                                                )
-                                            "
-                                            class="assistant-choice-check h-4 w-4"
-                                        />
-                                    </span>
-                                    <span
-                                        v-if="option.description"
-                                        class="assistant-choice-desc"
-                                        >{{ option.description }}</span
+                                                ),
+                                        }"
+                                        role="option"
+                                        :aria-selected="
+                                            isMultipleChoice &&
+                                            selectedMulti.includes(option.value)
+                                        "
+                                        @click="
+                                            isMultipleChoice
+                                                ? toggleMulti(option.value)
+                                                : respondChoice(option.value)
+                                        "
                                     >
-                                </button>
-                            </div>
+                                        <span class="assistant-choice-row">
+                                            <span
+                                                class="assistant-choice-label"
+                                                >{{ option.label }}</span
+                                            >
+                                            <Check
+                                                v-if="
+                                                    isMultipleChoice &&
+                                                    selectedMulti.includes(
+                                                        option.value,
+                                                    )
+                                                "
+                                                class="assistant-choice-check h-4 w-4"
+                                            />
+                                        </span>
+                                        <span
+                                            v-if="option.description"
+                                            class="assistant-choice-desc"
+                                            >{{ option.description }}</span
+                                        >
+                                    </button>
+                                </div>
 
-                            <div class="assistant-choice-actions">
-                                <button
-                                    v-if="isMultipleChoice"
-                                    type="button"
-                                    class="assistant-choice-confirm"
-                                    :disabled="selectedMulti.length === 0"
-                                    @click="confirmMultiple"
-                                >
-                                    تأكيد الاختيار
-                                </button>
-                                <button
-                                    type="button"
-                                    class="assistant-choice-cancel"
-                                    @click="cancelChoice"
-                                >
-                                    إلغاء
-                                </button>
+                                <div class="assistant-choice-actions">
+                                    <button
+                                        v-if="isMultipleChoice"
+                                        type="button"
+                                        class="assistant-choice-confirm"
+                                        :disabled="selectedMulti.length === 0"
+                                        @click="confirmMultiple"
+                                    >
+                                        تأكيد الاختيار
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="assistant-choice-cancel"
+                                        @click="cancelChoice"
+                                    >
+                                        إلغاء
+                                    </button>
+                                </div>
                             </div>
                         </div>
-                    </div>
-                </transition>
-            </section>
-        </transition>
+                    </transition>
+                </section>
+            </transition>
+        </Teleport>
 
         <button
-            v-if="!open"
             type="button"
-            class="assistant-toggle"
+            class="mx-2 flex w-[calc(100%-1rem)] cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-all duration-200"
+            :class="
+                open
+                    ? 'bg-white/15 font-bold text-white shadow-sm'
+                    : 'text-white/75 hover:bg-white/10 hover:text-white'
+            "
             title="المساعد الذكي"
-            @click="open = true"
+            :aria-expanded="open"
+            @click="open = !open"
         >
-            <Sparkles class="h-5 w-5" />
-            <span class="assistant-toggle-label">المساعد</span>
+            <Sparkles
+                class="h-[17px] w-[17px] shrink-0"
+                :class="open ? 'text-hospital-accent' : 'opacity-70'"
+            />
+            <span class="truncate">المساعد الذكي</span>
         </button>
     </div>
 </template>
 
 <style scoped>
-.assistant-root {
+.assistant-panel {
     position: fixed;
-    inset-inline-end: 24px;
-    bottom: 24px;
+    /* Sidebar width (240px) + 16px gap. */
+    inset-inline-start: 256px;
+    bottom: 16px;
     /* Below shared modals (z-50) so it never covers their footer actions. */
     z-index: 45;
-    font-family: inherit;
-}
-.assistant-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border-radius: 999px;
-    background: var(--color-hospital-primary, #0a4fa6);
-    color: #fff;
-    padding: 12px 18px;
-    font-size: 13px;
-    font-weight: 700;
-    box-shadow: 0 10px 24px rgba(10, 79, 166, 0.32);
-    transition:
-        transform 0.15s ease,
-        box-shadow 0.15s ease;
-}
-.assistant-toggle:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 14px 30px rgba(10, 79, 166, 0.4);
-}
-.assistant-panel {
-    position: relative;
     display: flex;
     flex-direction: column;
     width: 380px;
-    max-width: calc(100vw - 32px);
+    max-width: calc(100vw - 272px);
     height: 540px;
     max-height: calc(100vh - 48px);
     background: #fff;
@@ -1001,6 +1002,12 @@ onMounted(() => {
     border-radius: 14px;
     overflow: hidden;
     box-shadow: 0 24px 60px rgba(13, 31, 60, 0.22);
+}
+@media (max-width: 640px) {
+    .assistant-panel {
+        inset-inline-start: 16px;
+        max-width: calc(100vw - 32px);
+    }
 }
 .assistant-header {
     display: flex;

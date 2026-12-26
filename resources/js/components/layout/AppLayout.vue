@@ -161,6 +161,8 @@ watch(() => page.props.flash, showFlash, { deep: true });
                 <HospitalSidebar />
             </div>
 
+            <AssistantWidget class="z-10 shrink-0" />
+
             <!-- Sidebar Footer -->
             <div
                 class="sidebar-footer z-10 flex items-center gap-2.5 border-t border-white/8 px-4 py-3"
@@ -191,5 +193,4 @@ watch(() => page.props.flash, showFlash, { deep: true });
         </div>
     </div>
     <Toaster />
-    <AssistantWidget />
 </template>
