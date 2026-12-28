@@ -53,7 +53,7 @@ type ContactItem = {
     action?: string;
     ltr?: boolean;
     external?: boolean;
-    primary?: boolean;
+    tone?: keyof typeof contactTones;
 };
 
 /** Ways to reach the centre, then what is needed to visit it. */
@@ -69,7 +69,7 @@ const contactGroups = computed(() => {
             value: phone,
             href: phoneHref.value ?? undefined,
             ltr: phoneHref.value !== null,
-            primary: phoneHref.value !== null,
+            tone: phoneHref.value !== null ? 'call' : undefined,
         });
     }
 
@@ -80,6 +80,7 @@ const contactGroups = computed(() => {
             action: 'ابدأ محادثة على واتساب',
             href: whatsappHref.value,
             external: true,
+            tone: 'whatsapp',
         });
     }
 
@@ -179,7 +180,7 @@ const contactTilePlain =
                     <Link
                         :href="page.props.auth.user ? dashboard() : login()"
                         :class="[
-                            'inline-flex min-h-11 items-center rounded-lg text-base text-hospital-text-2 underline-offset-4 hover:text-hospital-primary hover:underline dark:text-slate-300 dark:hover:text-sky-300',
+                            'inline-flex min-h-11 items-center rounded-lg text-base font-medium text-hospital-text-2 underline underline-offset-4 hover:text-hospital-primary dark:text-slate-100 dark:hover:text-sky-300',
                             focusRing,
                         ]"
                     >
@@ -344,7 +345,7 @@ const contactTilePlain =
                         <ul
                             v-for="(group, index) in contactGroups"
                             :key="index"
-                            class="flex flex-col gap-4 lg:flex-row"
+                            class="grid gap-4 lg:grid-cols-3 lg:[&>li:last-child:nth-child(2)]:col-span-2 lg:[&>li:only-child]:col-span-3"
                         >
                             <li
                                 v-for="item in group"
