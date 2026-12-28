@@ -41,15 +41,17 @@ class SyncBookingDoctorDelegationsAction
         // A settled row has already been paid out — resubmitting the same
         // form (e.g. editing an unrelated field) must not recreate it as
         // a new, duplicate pending line.
-        $settledSignatures = BookingDoctorDelegation::where('booking_id', $booking->id)
-            ->where('status', DelegationStatus::Settled)
+        // Nor may a row whose fee is still accrued be replaced: its entry
+        // would be orphaned and the new row would accrue the fee again.
+        [$settled, $replaceable] = BookingDoctorDelegation::where('booking_id', $booking->id)
             ->get()
+            ->partition(fn (BookingDoctorDelegation $d): bool => $d->status === DelegationStatus::Settled || $d->liveAccruals()->exists());
+
+        $settledSignatures = $settled
             ->map(fn (BookingDoctorDelegation $d) => $this->signature($d->doctor_id, $d->role->value, $d->service_id, (float) $d->amount))
             ->all();
 
-        BookingDoctorDelegation::where('booking_id', $booking->id)
-            ->where('status', '!=', DelegationStatus::Settled->value)
-            ->delete();
+        BookingDoctorDelegation::whereKey($replaceable->modelKeys())->delete();
 
         foreach ($lines as $line) {
             $line = $this->withBookingService($booking, $line);

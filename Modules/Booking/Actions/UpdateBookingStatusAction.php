@@ -8,6 +8,7 @@ use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
 use Modules\Accounting\Actions\ReverseBookingPaymentAction;
+use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
@@ -30,6 +31,7 @@ class UpdateBookingStatusAction
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
+        private readonly EnsureBookingIsPaidAction $ensureBookingIsPaid,
     ) {}
 
     public function execute(string $id, string|BookingStatus $newStatus, ?string $cancelReason = null): Booking
@@ -42,6 +44,10 @@ class UpdateBookingStatusAction
             throw ValidationException::withMessages([
                 'status' => 'هذه الحالة مخفية من إعدادات النظام ولا يمكن الانتقال إليها.',
             ]);
+        }
+
+        if ($newStatusStr === CompletedState::$name) {
+            $this->ensureBookingIsPaid->execute($booking);
         }
 
         try {
@@ -62,7 +68,7 @@ class UpdateBookingStatusAction
         }
 
         // 2. Accounting Sync — post on completion, reverse on cancellation
-        if ($booking->status instanceof CompletedState && $booking->pay_status === PayStatus::Paid) {
+        if ($booking->status instanceof CompletedState && $booking->pay_status === PayStatus::Paid && ! $booking->isInsurance()) {
             $this->autoPost->execute($booking);
         }
 
@@ -71,7 +77,8 @@ class UpdateBookingStatusAction
 
             // Surgery dues are deferred to completion so they post once, net
             // of the supplies (see Booking::defersDoctorDuesUntilCompletion()).
-            if ($booking->dept === Department::Surgery) {
+            // A contract with no agreed fee is accrued here as well.
+            if ($booking->dept === Department::Surgery || $booking->pay_method === PayMethod::Contract) {
                 $this->syncBookingDoctorDues->execute($booking->fresh());
             }
         }

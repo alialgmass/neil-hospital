@@ -52,7 +52,7 @@ class AutoPostInsuranceDoctorCashPaymentAction
             return;
         }
 
-        if ($idempotencyKey && JournalEntry::where('idempotency_key', $idempotencyKey)->exists()) {
+        if ($idempotencyKey && JournalEntry::where('idempotency_key', $idempotencyKey)->whereNull('reversed_at')->exists()) {
             return;
         }
 

@@ -19,7 +19,7 @@ class ReverseBookingPaymentAction
     /**
      * Reverse all accounting entries previously posted for a booking:
      * revenue entries, the development-fund transfer, any accrued doctor
-     * dues tied to it AND the debt it put on the doctor. Called when a booking is cancelled. No-ops gracefully
+     * dues tied to it AND the debt it put on the doctor. Called when a booking is cancelled or deleted. No-ops gracefully
      * if nothing was posted, and skips entries already reversed (idempotent —
      * safe to call twice).
      *
@@ -45,7 +45,8 @@ class ReverseBookingPaymentAction
                 JournalSource::AUTO_BOOKING->value,
                 JournalSource::DOCTOR_SHIFT->value,
             ])
-            ->orWhere('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.':%'))
+            ->orWhere('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.':%')
+            ->orWhere('idempotency_key', 'like', 'doctor_delegation_entitlement:%'))
             ->where('reference', $booking->file_no)
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id')

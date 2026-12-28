@@ -13,7 +13,6 @@ use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
 use Modules\Booking\Actions\ResyncBookingAccountingAction;
-use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
@@ -137,7 +136,7 @@ class ResyncBookingAccountingCommand extends Command
     ): ?array {
         $postedRevenue = $this->postedRevenue($booking);
         $paid = round((float) $booking->paid_amount, 2);
-        $revenueDrifts = $postedRevenue !== null && $booking->pay_method !== PayMethod::Insurance && $postedRevenue !== $paid;
+        $revenueDrifts = $postedRevenue !== null && $postedRevenue !== $paid;
 
         $dues = $syncDoctorDues->preview($booking);
         $duesDrifts = $dues !== null && ($dues['posted'] > 0 || $postedRevenue !== null) && ($dues['posted'] !== $dues['target'] || $dues['misposted']);

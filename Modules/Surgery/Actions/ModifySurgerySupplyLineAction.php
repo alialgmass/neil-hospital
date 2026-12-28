@@ -10,8 +10,12 @@ use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorDebtAction;
+use Modules\Inventory\Actions\RecordStockMovementAction;
+use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
+use Modules\Inventory\Models\StockMovement;
 use Modules\Inventory\Models\StockPermit;
+use Modules\Inventory\Models\StockPermitItem;
 use Modules\Surgery\Models\Surgery;
 
 /**
@@ -38,6 +42,7 @@ class ModifySurgerySupplyLineAction
         private readonly SyncDoctorDebtAction $syncDoctorDebt,
         private readonly ActivityLogService $activityLog,
         private readonly IssueCaseSuppliesPermitAction $issuePermit,
+        private readonly RecordStockMovementAction $recordMovement,
     ) {}
 
     public function update(string $surgeryId, int $index, string $lineRef, float $qty, float $unitCost): Surgery
@@ -95,6 +100,59 @@ class ModifySurgerySupplyLineAction
                 module: $surgery->dept->value,
                 recordId: $surgery->id,
                 description: "حذف مستلزم: {$line['name']} ({$line['total']} ج.م)",
+            );
+
+            return $surgery;
+        });
+    }
+
+    /**
+     * The case was cancelled before it started: everything issued for it goes
+     * back to the store and its cost is reversed. A line whose permit can't be
+     * identified stays on the case for a manual return.
+     */
+    public function returnAll(Surgery $surgery): Surgery
+    {
+        return DB::transaction(function () use ($surgery) {
+            $surgery = Surgery::whereKey($surgery->id)->lockForUpdate()->firstOrFail();
+            $lines = array_values($surgery->supplies_used ?? []);
+            $releasedPermitIds = [];
+            $kept = [];
+
+            foreach ($lines as $line) {
+                $permitId = $line['permit_id'] ?? null;
+
+                // Items recorded together share one permit.
+                if ($permitId !== null && in_array($permitId, $releasedPermitIds, true)) {
+                    continue;
+                }
+
+                if (empty($line['is_bundle']) && empty($permitId)) {
+                    continue;
+                }
+
+                try {
+                    $releasedPermitIds[] = $this->releasePermit($surgery, $line, $lines);
+                } catch (ValidationException) {
+                    $kept[] = $line;
+                }
+            }
+
+            if ($lines === []) {
+                return $surgery;
+            }
+
+            $surgery->update([
+                'supplies_used' => $kept,
+                'supply_total' => round(array_sum(array_map(fn (array $line) => (float) ($line['total'] ?? 0), $kept)), 2),
+            ]);
+
+            $this->activityLog->log(
+                action: 'supplies_returned',
+                module: $surgery->dept->value,
+                recordId: $surgery->id,
+                description: 'إرجاع مستلزمات الحالة للمخزن — أُلغيت قبل بدء الإجراء'
+                    .($kept === [] ? '' : ' (باقي '.count($kept).' بند يحتاج إرجاع يدوي)'),
             );
 
             return $surgery;
@@ -176,14 +234,16 @@ class ModifySurgerySupplyLineAction
     /**
      * @param  array<string, mixed>  $line
      * @param  array<int, array<string, mixed>>  $lines
+     * @return string the id of the permit given back
      */
-    private function releasePermit(Surgery $surgery, array $line, array $lines): void
+    private function releasePermit(Surgery $surgery, array $line, array $lines): string
     {
         $permit = $this->bundlePermit($surgery, $line, $lines);
 
         foreach ($permit->items as $item) {
             if ($item->item_id) {
                 InventoryItem::whereKey($item->item_id)->increment('quantity', abs((float) $item->qty));
+                $this->recordReturn($surgery, $permit, $item);
             }
         }
 
@@ -203,6 +263,36 @@ class ModifySurgerySupplyLineAction
             ));
 
         $permit->delete();
+
+        return (string) $permit->id;
+    }
+
+    /** The store's log shows the stock coming back, when it showed it leaving. */
+    private function recordReturn(Surgery $surgery, StockPermit $permit, StockPermitItem $item): void
+    {
+        $wasLogged = StockMovement::where('reference_type', $permit->getMorphClass())
+            ->where('reference_id', $permit->id)
+            ->where('item_id', $item->item_id)
+            ->exists();
+
+        if (! $wasLogged) {
+            return;
+        }
+
+        $this->recordMovement->execute(
+            InventoryItem::findOrFail($item->item_id),
+            StockMovementType::DeptReturn,
+            (float) $item->qty,
+            (float) $item->unit_cost,
+            $permit,
+            $permit->permit_no,
+            [
+                'department' => $permit->department,
+                'patient_name' => $surgery->booking?->patient_name,
+                'file_no' => $surgery->booking?->file_no,
+                'note' => "مرتجع من حالة — إذن صرف {$permit->permit_no}",
+            ],
+        );
     }
 
     /**

@@ -202,20 +202,33 @@ const isPayModalOpen = computed({
 
 // The booking's own price is the only source of truth for what is still owed
 // — the pay modal collects an amount, it never re-prices the case.
-const payRemaining = computed(() => {
-    if (!payTarget.value) {
-        return 0;
-    }
-
+function patientRemaining(booking: Booking): number {
     const net = Math.max(
         0,
-        Number(payTarget.value.price ?? 0) -
-            (Number((payTarget.value as any).discount) || 0) -
-            (Number((payTarget.value as any).ins_amount) || 0),
+        Number(booking.price ?? 0) -
+            (Number(booking.discount) || 0) -
+            (Number(booking.ins_amount) || 0),
     );
 
-    return Math.max(0, net - Number(payTarget.value.paid_amount));
-});
+    return Math.max(0, net - Number(booking.paid_amount));
+}
+
+const payRemaining = computed(() =>
+    payTarget.value ? patientRemaining(payTarget.value) : 0,
+);
+
+// Insurance / contract is the booking's deal, not a way to hand money over.
+const isThirdPartyPayTarget = computed(() =>
+    ['insurance', 'contract'].includes(payTarget.value?.pay_method ?? ''),
+);
+
+/** An insurance booking is payable here only for the patient's own share. */
+function canCollect(booking: Booking): boolean {
+    return (
+        booking.pay_status !== 'paid' &&
+        (!isInsuranceBooking(booking) || patientRemaining(booking) > 0)
+    );
+}
 
 function openPay(booking: Booking) {
     if (!canPay.value) {
@@ -223,7 +236,11 @@ function openPay(booking: Booking) {
     }
 
     payTarget.value = booking;
+    payForm.clearErrors();
     payForm.paid_amount = String(payRemaining.value || '');
+    payForm.pay_method = ['card', 'transfer'].includes(booking.pay_method ?? '')
+        ? booking.pay_method!
+        : 'cash';
 }
 
 function submitPay() {
@@ -400,6 +417,8 @@ function updateBookingStatus(id: string, status: string) {
         {
             preserveScroll: true,
             onSuccess: () => toast.success('تم تحديث الحالة'),
+            onError: (errors) =>
+                toast.error(Object.values(errors)[0] ?? 'تعذر تحديث الحالة'),
         },
     );
 }
@@ -463,8 +482,8 @@ function doDelete() {
 
     router.delete(`/booking/${deleteTarget.value.id}`, {
         onSuccess: () => {
+            // Deleted or refused: AppLayout shows the backend's flash message.
             deleteTarget.value = null;
-            toast.success('تم حذف الحجز بنجاح');
         },
     });
 }
@@ -835,12 +854,9 @@ const isDeleteModalOpen = computed({
             </template>
             <template #actions="{ row }">
                 <div class="flex items-center justify-end gap-2">
-                    <!-- Pay button — not fully paid and not an insurance-company booking -->
+                    <!-- Pay button — the patient still owes something -->
                     <button
-                        v-if="
-                            (row as Booking).pay_status !== 'paid' &&
-                            !isInsuranceBooking(row as Booking)
-                        "
+                        v-if="canCollect(row as Booking)"
                         type="button"
                         :title="canPay ? 'تسجيل دفعة' : NO_PERMISSION_TITLE"
                         :disabled="!canPay"
@@ -1020,7 +1036,11 @@ const isDeleteModalOpen = computed({
                     {{ payTarget.file_no }} — {{ payTarget.dept }}
                 </p>
                 <div class="mt-2 flex items-center justify-between text-xs">
-                    <span class="text-hospital-text-3">المبلغ المتبقي</span>
+                    <span class="text-hospital-text-3">{{
+                        isInsuranceBooking(payTarget)
+                            ? 'المتبقي على المريض'
+                            : 'المبلغ المتبقي'
+                    }}</span>
                     <span class="font-bold text-hospital-danger"
                         >{{ payRemaining.toLocaleString('en-US') }} ج</span
                     >
@@ -1054,8 +1074,11 @@ const isDeleteModalOpen = computed({
                     v-if="Number(payForm.paid_amount) === 0"
                     class="mt-1 text-xs text-hospital-warning"
                 >
-                    سيتم تسجيل الحجز كغير محصَّل، وتحويل المبلغ المستحق كدين على
-                    الطبيب.
+                    {{
+                        isThirdPartyPayTarget
+                            ? 'سيتم إقفال نصيب المريض كغير محصَّل.'
+                            : 'سيتم تسجيل الحجز كغير محصَّل، وتحويل المبلغ المستحق كدين على الطبيب.'
+                    }}
                 </p>
             </div>
 
@@ -1072,8 +1095,13 @@ const isDeleteModalOpen = computed({
                     <option value="cash">كاش</option>
                     <option value="card">شبكة</option>
                     <option value="transfer">تحويل</option>
-                    <option value="insurance">تأمين</option>
                 </select>
+                <p
+                    v-if="payForm.errors.pay_method"
+                    class="mt-1 text-xs text-hospital-danger"
+                >
+                    {{ payForm.errors.pay_method }}
+                </p>
             </div>
         </div>
         <template #footer>

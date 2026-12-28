@@ -435,7 +435,10 @@ function submit() {
         preserveState: true,
         preserveScroll: true,
         onSuccess: () => emit('success'),
-        onError: () => toast.error('يوجد أخطاء في النموذج، يرجى مراجعتها.'),
+        onError: (errors) =>
+            toast.error(
+                errors.status ?? 'يوجد أخطاء في النموذج، يرجى مراجعتها.',
+            ),
     });
 }
 </script>

@@ -10,7 +10,10 @@ use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalService;
+use Modules\Inventory\Actions\RecordStockMovementAction;
 use Modules\Inventory\Enums\PermitType;
+use Modules\Inventory\Enums\StockMovementType;
+use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\StockPermit;
 use Modules\Inventory\Models\SupplyBundle;
 use Modules\Inventory\Services\InventoryService;
@@ -24,6 +27,7 @@ class ProcessBundleSupplyAction
         private readonly InventoryService $inventoryService,
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
+        private readonly RecordStockMovementAction $recordMovement,
     ) {}
 
     /**
@@ -52,7 +56,7 @@ class ProcessBundleSupplyAction
 
         $inventoryAccountId = $this->accountResolver->id(AccountCode::INVENTORY);
         $department = Department::tryFrom($dept) ?? Department::Surgery;
-        $surgery = $surgeryId !== null ? Surgery::with('booking:id,file_no,doctor_id,pay_method')->find($surgeryId) : null;
+        $surgery = $surgeryId !== null ? Surgery::with('booking:id,file_no,patient_name,doctor_id,pay_method')->find($surgeryId) : null;
         $isInsurancePaid = $surgery?->isInsurancePaid() ?? false;
         $costCenter = $isInsurancePaid ? CostCenter::Insurance : CostCenter::forDepartment($department, CostCenter::Surgery);
         $reference = $surgery?->booking?->file_no ?? $bundle->name;
@@ -63,6 +67,10 @@ class ProcessBundleSupplyAction
             if (! empty($si['inventory_item_id'])) {
                 $selectedMap[$si['inventory_item_id']] = max(0.01, (float) ($si['qty'] ?? 0));
             }
+        }
+
+        if (! $deductNoItems) {
+            $this->guardAvailableQuantities($bundle, $qty, $selectedMap);
         }
 
         // Create the stock-permit shell first — its id anchors the
@@ -84,6 +92,21 @@ class ProcessBundleSupplyAction
                 ?? (float) $item->qty * $qty;
 
             $this->inventoryService->adjustQuantity($item->inventory_item_id, -abs($deductQty));
+
+            $this->recordMovement->execute(
+                InventoryItem::findOrFail($item->inventory_item_id),
+                StockMovementType::Issue,
+                (float) $deductQty,
+                (float) $item->unit_cost,
+                $permit,
+                $permit->permit_no,
+                [
+                    'department' => $permit->department,
+                    'patient_name' => $surgery?->booking?->patient_name,
+                    'file_no' => $surgery?->booking?->file_no,
+                    'note' => $permit->reason,
+                ],
+            );
 
             $cost = round($deductQty * (float) $item->unit_cost, 2);
             if ($cost > 0) {
@@ -114,6 +137,30 @@ class ProcessBundleSupplyAction
             'total' => (float) $bundle->price * $qty,
             'is_bundle' => true,
         ];
+    }
+
+    /**
+     * Same rule as an issue permit: stock can't go below zero. Checked for the
+     * whole bundle before anything is written.
+     *
+     * @param  array<string, float>  $selectedMap
+     *
+     * @throws ValidationException
+     */
+    private function guardAvailableQuantities(SupplyBundle $bundle, int $qty, array $selectedMap): void
+    {
+        $requested = $bundle->items
+            ->filter(fn ($item): bool => $item->inventory_item_id && ($selectedMap === [] || isset($selectedMap[$item->inventory_item_id])))
+            ->groupBy('inventory_item_id')
+            ->map(fn ($lines, string $itemId): float => (float) $lines->sum(fn ($line): float => $selectedMap[$itemId] ?? (float) $line->qty * $qty));
+
+        foreach (InventoryItem::whereKey($requested->keys())->lockForUpdate()->get() as $inventoryItem) {
+            if ((float) $inventoryItem->quantity < $requested[$inventoryItem->id]) {
+                throw ValidationException::withMessages([
+                    'items' => "الكمية المطلوبة من {$inventoryItem->name} ({$requested[$inventoryItem->id]}) في بند {$bundle->name} أكبر من الرصيد المتاح ({$inventoryItem->quantity})",
+                ]);
+            }
+        }
     }
 
     private function createStockPermit(SupplyBundle $bundle, int $qty, string $dept, array $selectedMap = [], bool $deductNoItems = false): StockPermit

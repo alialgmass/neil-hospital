@@ -11,6 +11,7 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Maatwebsite\Excel\Facades\Excel;
 use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
+use Modules\Accounting\Actions\ReverseBookingPaymentAction;
 use Modules\Admin\Services\ActivityLogService;
 use Modules\Booking\Actions\CreateBookingAction;
 use Modules\Booking\Actions\UpdateBookingAction;
@@ -24,10 +25,13 @@ use Modules\Booking\Models\Service;
 use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
 use Modules\Booking\Services\BookingService;
 use Modules\Booking\Services\CallCenterService;
+use Modules\Booking\States\CancelledState;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Booking\States\CompletedState;
 use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
+use Modules\Insurance\States\ClosedState;
+use Modules\Insurance\States\PaidState;
 use Modules\MedicalRecord\Services\MedicalRecordDashboardService;
 use Modules\Surgery\Services\SurgeryService;
 use Spatie\MediaLibrary\MediaCollections\Models\Media;
@@ -128,11 +132,25 @@ class BookingController extends Controller
         SyncDoctorEntitlementAction $syncDoctorEntitlement,
         AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         SyncDoctorDebtAction $syncDoctorDebt,
+        ReverseBookingPaymentAction $reverseBookingPayment,
     ): RedirectResponse {
         $booking = $this->bookingRepository->findOrFail($id);
 
+        // The money would leave the till with no record of who it went back to.
+        if (! $booking->status instanceof CancelledState && (float) $booking->paid_amount > 0) {
+            return back()->with('error', 'لا يمكن حذف حجز عليه مبلغ محصّل — ألغِ الحجز، أو عدّل المبلغ المدفوع إلى صفر أولاً.');
+        }
+
+        $claim = $booking->insuranceClaim;
+
+        if ($claim?->status instanceof PaidState || $claim?->status instanceof ClosedState) {
+            return back()->with('error', 'لا يمكن حذف حجز تم تحصيل مطالبة التأمين الخاصة به.');
+        }
+
+        $this->surgeryService->cancelByBooking($booking->id);
         $syncDoctorEntitlement->onBookingDeleted($booking);
         $syncDoctorDebt->release($booking);
+        $reverseBookingPayment->execute($booking);
 
         $autoPostInsuranceClaim->reverseForBooking($booking->id, 'حذف الحجز');
 

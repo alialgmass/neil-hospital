@@ -5,11 +5,15 @@ namespace Modules\Booking\Controllers;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
 use Modules\Accounting\Actions\AutoPostDoctorDuesAction;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
+use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingPriceResolver;
@@ -32,7 +36,61 @@ class PayBookingController extends Controller
 
     public function __invoke(Request $request, string $id): RedirectResponse
     {
-        $booking = Booking::findOrFail($id);
+        $data = $request->validate([
+            'paid_amount' => ['required', 'numeric', 'min:0'],
+            'pay_method' => ['required', Rule::enum(PayMethod::class)],
+        ], [
+            'paid_amount.required' => 'المبلغ المدفوع مطلوب.',
+            'paid_amount.numeric' => 'المبلغ المدفوع يجب أن يكون رقماً.',
+            'paid_amount.min' => 'المبلغ المدفوع يجب أن يكون 0 على الأقل.',
+            'pay_method.required' => 'طريقة الدفع مطلوبة.',
+            'pay_method' => 'طريقة الدفع غير صالحة.',
+        ]);
+
+        $paymentAmount = (float) $data['paid_amount'];
+        $tender = PayMethod::from($data['pay_method']);
+
+        // Paying 0: the patient isn't collecting anything on this booking —
+        // instead of leaving it unpaid forever, the hospital's expected
+        // dues transfer to the doctor as debt.
+        if ($paymentAmount === 0.0) {
+            return $this->writeOffAsDoctorDebt($id, $tender);
+        }
+
+        // The row is locked while the payment is added to it, so two
+        // submissions of the same payment can't both count.
+        $booking = DB::transaction(fn (): Booking => $this->collect(
+            Booking::whereKey($id)->lockForUpdate()->firstOrFail(), $paymentAmount, $tender,
+        ))->fresh();
+
+        // On an insurance / contract booking the money still came in by some
+        // means: cash unless the screen said otherwise.
+        $this->autoPostAction->execute($booking, $paymentAmount, $tender->isThirdParty() ? PayMethod::Cash : $tender);
+        $this->autoPostDevelopmentFee->execute($booking);
+
+        $this->accrueDoctorDues($booking);
+        $this->postDelegatedDues->execute($booking);
+
+        // What is still uncollected is on the doctor (SyncDoctorDebtAction).
+        $this->syncBookingDoctorDues->execute($booking->fresh());
+
+        return back()->with('success', "تم تسجيل دفعة {$paymentAmount} ج بنجاح.");
+    }
+
+    /**
+     * Add the payment to the booking.
+     *
+     * @throws ValidationException
+     */
+    private function collect(Booking $booking, float $paymentAmount, PayMethod $tender): Booking
+    {
+        $isThirdPartyDeal = $booking->pay_method->isThirdParty();
+
+        if ($tender->isThirdParty() && ! $isThirdPartyDeal) {
+            throw ValidationException::withMessages([
+                'pay_method' => 'الدفع هنا للي المريض دفعه بس (كاش / شبكة / تحويل). لتحويل الحجز لتأمين أو تعاقد عدّل بيانات الحجز.',
+            ]);
+        }
 
         // The agreed price is a commercial term, fixed when the booking is
         // created/edited. It must not be rewritten by a payment: doing so
@@ -56,45 +114,21 @@ class PayBookingController extends Controller
             : 0.0;
         $agreedPrice = $bookingPrice > 0 ? $bookingPrice : $servicePrice;
         $isUnpriced = $agreedPrice <= 0;
-        $paymentAmount = (float) $request->input('paid_amount', 0);
         $effectivePrice = $isUnpriced ? $paymentAmount : $agreedPrice;
 
-        // What the patient still owes. 0 is always allowed — it is the
-        // write-off signal handled below — so the cap only bites on real money.
+        // What the patient owes. Paying more than what is left is allowed,
+        // but not on a booking that is already settled: that is the same
+        // payment submitted twice.
         $netDue = max(0.0, $effectivePrice - (float) $booking->discount - (float) $booking->ins_amount);
-        $remaining = max(0.0, $netDue - (float) $booking->paid_amount);
+        $alreadyPaid = (float) $booking->paid_amount;
 
-        $data = $request->validate([
-            'paid_amount' => [
-                'required',
-                'numeric',
-                'min:0',
-                function (string $attribute, mixed $value, \Closure $fail) use ($remaining, $isUnpriced): void {
-                    if (! $isUnpriced && (float) $value > 0 && (float) $value > $remaining) {
-                        //   $fail("المبلغ المدفوع أكبر من المتبقي على الحجز ({$remaining}).");
-                    }
-                },
-            ],
-            'pay_method' => ['required', 'in:cash,card,transfer,insurance,contract'],
-        ], [
-            'paid_amount.required' => 'المبلغ المدفوع مطلوب.',
-            'paid_amount.numeric' => 'المبلغ المدفوع يجب أن يكون رقماً.',
-            'paid_amount.min' => 'المبلغ المدفوع يجب أن يكون 0 على الأقل.',
-            'pay_method.required' => 'طريقة الدفع مطلوبة.',
-            'pay_method.in' => 'طريقة الدفع غير صالحة.',
-        ]);
-
-        // Paying 0: the patient isn't collecting anything on this booking —
-        // instead of leaving it unpaid forever, the hospital's expected
-        // dues transfer to the doctor as debt (mirrors
-        // CreateBookingAction::recordDoctorDebtIfUnpaid, triggered
-        // explicitly here instead of only at booking creation).
-        if ((float) $data['paid_amount'] === 0.0) {
-            return $this->writeOffAsDoctorDebt($booking, $data['pay_method']);
+        if ($booking->pay_status === PayStatus::Paid && $alreadyPaid > 0 && $alreadyPaid >= $netDue) {
+            throw ValidationException::withMessages([
+                'paid_amount' => 'الحجز مسدد بالكامل بالفعل — لم يتم تسجيل الدفعة.',
+            ]);
         }
 
-        $isFirstPayment = (float) $booking->paid_amount === 0.0;
-        $newPaidTotal = (float) $booking->paid_amount + $paymentAmount;
+        $newPaidTotal = $alreadyPaid + $paymentAmount;
 
         $payStatus = $newPaidTotal >= $netDue ? PayStatus::Paid : PayStatus::Partial;
 
@@ -103,14 +137,18 @@ class PayBookingController extends Controller
             // service figure when there is one, otherwise what was collected.
             ...($bookingPrice > 0 ? [] : ['price' => $isUnpriced ? $paymentAmount : $agreedPrice]),
             'paid_amount' => $newPaidTotal,
-            'pay_method' => $data['pay_method'],
+            // Insurance / contract is the booking's deal, not how the patient
+            // paid their share: overwriting it voided the doctor's entitlement.
+            'pay_method' => $isThirdPartyDeal ? $booking->pay_method : $tender,
             'pay_status' => $payStatus,
         ]);
 
-        $booking = $booking->fresh();
+        return $booking;
+    }
 
-        $this->autoPostAction->execute($booking, $paymentAmount);
-        $this->autoPostDevelopmentFee->execute($booking);
+    private function accrueDoctorDues(Booking $booking): void
+    {
+        $newPaidTotal = (float) $booking->paid_amount;
 
         if ($booking->doctor_id && $booking->canAccrueDoctorDues()) {
             $doctor = Doctor::find($booking->doctor_id);
@@ -135,13 +173,6 @@ class PayBookingController extends Controller
                 }
             }
         }
-
-        $this->postDelegatedDues->execute($booking, $isFirstPayment, $newPaidTotal);
-
-        // What is still uncollected is on the doctor (SyncDoctorDebtAction).
-        $this->syncBookingDoctorDues->execute($booking->fresh());
-
-        return back()->with('success', "تم تسجيل دفعة {$paymentAmount} ج بنجاح.");
     }
 
     /**
@@ -159,20 +190,27 @@ class PayBookingController extends Controller
      * becomes debt. Guarded against an already-closed (Paid) booking, so
      * resubmitting a 0 payment can never incur the same debt twice.
      */
-    private function writeOffAsDoctorDebt(Booking $booking, string $payMethod): RedirectResponse
+    private function writeOffAsDoctorDebt(string $bookingId, PayMethod $tender): RedirectResponse
     {
+        $booking = Booking::findOrFail($bookingId);
+
         if ($booking->pay_status === PayStatus::Paid) {
             return back()->with('error', 'لا يمكن تسجيل دفعة صفر — الحجز مسدد بالفعل.');
         }
 
         $booking->update([
-            'pay_method' => $payMethod,
+            // Nothing was handed over now: what was collected earlier keeps its
+            // method, and an insurance / contract deal stays what it is.
+            'pay_method' => $booking->pay_method->isThirdParty() || $tender->isThirdParty() || (float) $booking->paid_amount > 0
+                ? $booking->pay_method
+                : $tender,
             'pay_status' => PayStatus::Paid,
         ]);
 
         // Books the debt on the doctor's account (SyncDoctorDebtAction);
         // cancelling or editing the booking later moves it.
         $this->syncBookingDoctorDues->execute($booking->fresh());
+        $this->postDelegatedDues->execute($booking->fresh());
 
         return back()->with('success', 'تم تسجيل الحجز كغير محصَّل — أصبح المبلغ ديناً على الطبيب.');
     }

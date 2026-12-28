@@ -25,6 +25,18 @@ enum Department: string
         };
     }
 
+    /** Departments whose bookings open a case on an operations screen. */
+    public function isOperation(): bool
+    {
+        return in_array($this, [self::Surgery, self::Lasik, self::Laser], true);
+    }
+
+    /** Operations performed on an OR bed. */
+    public function usesBeds(): bool
+    {
+        return in_array($this, [self::Surgery, self::Lasik], true);
+    }
+
     /**
      * The system module that owns this department. Every department value is
      * also a {@see SystemModule} value, so the mapping is a direct lookup.

@@ -3,9 +3,11 @@
 namespace Modules\Booking\Observers;
 
 use Illuminate\Support\Facades\Log;
+use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Booking\Actions\ResyncBookingAccountingAction;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\States\CancelledState;
+use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Throwable;
@@ -55,6 +57,12 @@ class BookingAccountingObserver
 
             if ($booking->pay_method?->isThirdParty() || DoctorEntitlement::where('booking_id', $booking->id)->exists()) {
                 app(SyncDoctorEntitlementAction::class)->execute($booking->fresh());
+            }
+
+            // Money collected but never posted (historical imports) stays
+            // out of the ledger, and so do the delegated fees on it.
+            if ((float) $booking->paid_amount <= 0 || app(AutoPostBookingPaymentAction::class)->hasLiveRevenue($booking)) {
+                app(PostDelegatedDoctorDuesForPaymentAction::class)->execute($booking->fresh());
             }
         } catch (Throwable $e) {
             // Runs after the response: nobody sees the error, so it is logged

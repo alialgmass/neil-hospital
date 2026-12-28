@@ -52,9 +52,12 @@ class ClinicController extends Controller
             'booking_id' => $bookingId,
         ]);
 
-        $this->recordSheetAction->execute($data);
+        $sheet = $this->recordSheetAction->execute($data);
+        $response = back()->with('success', 'تم تسجيل الكشف الطبي بنجاح.');
 
-        return back()->with('success', 'تم تسجيل الكشف الطبي بنجاح.');
+        return $sheet->booking->isAwaitingPayment()
+            ? $response->with('warning', 'الحجز لم يكتمل لأن المريض لم يدفع بعد.')
+            : $response;
     }
 
     public function refer(ReferPatientRequest $request, string $bookingId): RedirectResponse

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Admin\Enums\SystemModule;
 use Modules\Admin\Models\ActivityLog;
+use Modules\Booking\States\CancelledState;
 use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
@@ -75,6 +76,7 @@ class ReportingService
         $bookings = DB::table('bookings')
             ->whereNotNull('doctor_id')
             ->where('pay_status', '!=', 'unpaid')
+            ->where('status', '!=', CancelledState::$name)
             ->whereBetween('visit_date', [$from, $to])
             ->whereIn('dept', SystemModule::enabledDeptValues())
             ->when($doctorId, fn ($q, $v) => $q->where('doctor_id', $v))
@@ -132,6 +134,7 @@ class ReportingService
         $delegationRows = DB::table('booking_doctor_delegations')
             ->join('bookings', 'bookings.id', '=', 'booking_doctor_delegations.booking_id')
             ->where('booking_doctor_delegations.status', '!=', DelegationStatus::Void->value)
+            ->where('bookings.status', '!=', CancelledState::$name)
             ->whereBetween('bookings.visit_date', [$from, $to])
             ->whereIn('bookings.dept', SystemModule::enabledDeptValues())
             ->when($doctorId, fn ($q, $v) => $q->where('booking_doctor_delegations.doctor_id', $v))

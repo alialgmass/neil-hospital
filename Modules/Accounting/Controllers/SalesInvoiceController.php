@@ -7,6 +7,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Modules\Booking\Actions\ReleaseInsuranceClaimAction;
+use Modules\Booking\Actions\ResyncBookingAccountingAction;
+use Modules\Booking\Enums\PayMethod;
+use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\InsuranceCompany;
 use Modules\Booking\Services\BookingService;
@@ -27,8 +31,11 @@ class SalesInvoiceController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        ResyncBookingAccountingAction $resyncBookingAccounting,
+        ReleaseInsuranceClaimAction $releaseInsuranceClaim,
+    ): RedirectResponse {
         $data = $request->validate([
             'booking_id' => 'required|string|exists:bookings,id',
             'amount_paid' => 'required|numeric|min:0',
@@ -42,7 +49,26 @@ class SalesInvoiceController extends Controller
 
         $data['created_by'] = $request->user()->id;
 
+        $previous = $this->bookingService->findOrFail($data['booking_id']);
+        $leavesInsurer = $data['pay_method'] !== PayMethod::Insurance->value && filled($previous->ins_company_id);
+
+        if ($leavesInsurer) {
+            $releaseInsuranceClaim->assertReleasable($previous);
+        }
+
         $booking = $this->bookingService->recordPayment($data['booking_id'], $data);
+
+        if ($leavesInsurer) {
+            $releaseInsuranceClaim->execute($booking);
+        }
+
+        // Same posting as an edit that records money: revenue, the
+        // development fund and the doctor's dues.
+        $resyncBookingAccounting->execute(
+            $booking,
+            isFirstCollection: $previous->pay_status === PayStatus::Unpaid && (float) $booking->paid_amount > 0,
+            previous: $previous,
+        );
 
         return redirect()->route('booking.receipt', $booking->id)->with('success', 'تم إصدار الفاتورة بنجاح.');
     }

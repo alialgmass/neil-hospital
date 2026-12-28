@@ -23,6 +23,7 @@ interface Booking {
     file_no: string;
     patient_name: string;
     patient_phone?: string;
+    service_name?: string | null;
     time?: string;
     status: string;
     pay_status: string;
@@ -40,6 +41,7 @@ const props = defineProps<{
 const columns = [
     { key: 'file_no', label: 'رقم الملف',  sortable: true },
     { key: 'patient', label: 'المريض',     sortable: true },
+    { key: 'service_name', label: 'الخدمة' },
     { key: 'doctor',  label: 'الطبيب' },
     { key: 'results', label: 'النتيجة' },
     { key: 'status',  label: 'الحالة' },
@@ -102,6 +104,7 @@ const revenueToday   = computed(() =>
 
     <DataTable :columns="columns" :rows="queue.data" :current-page="queue.current_page" :last-page="queue.last_page" :total="queue.total" empty-text="لا توجد حجوزات فحوصات لهذا اليوم" @page="goToPage">
         <template #cell-patient="{ row }">{{ (row as Booking).patient_name }}</template>
+        <template #cell-service_name="{ value }">{{ value || '—' }}</template>
         <template #cell-doctor="{ row }">{{ (row as Booking).doctor?.name ?? fallbackDoctor ?? '—' }}</template>
         <template #cell-results="{ row }">
             <div

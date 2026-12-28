@@ -33,19 +33,17 @@ class AutoPostBookingPaymentAction
      * no-amount "full re-post on completion" call site (UpdateBookingStatusAction)
      * a safe no-op once payments were already posted incrementally.
      *
-     * Insurance-method bookings post nothing here — that side of the ledger
-     * is owned entirely by AutoPostInsuranceClaimAction's Dr 1030/Cr 4110 →
-     * Dr 1010/Cr 1030 lifecycle. Contract bookings have no such claim lifecycle,
-     * so their revenue is posted here on payment exactly like a cash booking.
+     * Only what the patient paid is posted here. An insurance booking's
+     * `paid_amount` is the patient's own share; the company's share is owned
+     * by AutoPostInsuranceClaimAction (Dr receivable / Cr 4110–4150).
      *
      * @param  float|null  $amount  Defaults to booking's paid_amount.
+     * @param  PayMethod|null  $tender  How this payment was handed over, when the
+     *                                  booking's own pay method is its deal type
+     *                                  (insurance / contract). Defaults to cash there.
      */
-    public function execute(Booking $booking, ?float $amount = null): void
+    public function execute(Booking $booking, ?float $amount = null, ?PayMethod $tender = null): void
     {
-        if ($booking->pay_method === PayMethod::Insurance) {
-            return;
-        }
-
         $paidAmount = (float) $booking->paid_amount;
 
         // The development-fund entries share this source/reference but are
@@ -75,14 +73,14 @@ class AutoPostBookingPaymentAction
 
         // Debit cash/bank by pay method; a cash (1010) entry also gets its
         // treasury row from JournalService (CashTreasuryMirror).
-        $debitAccId = $this->accountResolver->id($this->debitAccountCode($booking));
+        $debitAccId = $this->accountResolver->id($this->debitAccountCode($tender ?? $booking->pay_method));
 
         // Credit revenue by dept or service-specific account.
         $creditAccId = $this->bookingRevenueAccount->idFor($booking);
 
         $this->journalService->record([
             'date' => $date,
-            'description' => $this->narration('إيراد حجز', $booking, $toPost),
+            'description' => $this->narration('إيراد حجز', $booking, $toPost, $tender),
             'debit_account_id' => $debitAccId,
             'credit_account_id' => $creditAccId,
             'amount' => $toPost,
@@ -92,6 +90,18 @@ class AutoPostBookingPaymentAction
             'cost_center' => $this->costCenter($booking->dept),
             'booking_id' => $booking->id,
         ]);
+    }
+
+    /** Whether anything collected on the booking stands in the ledger. */
+    public function hasLiveRevenue(Booking $booking): bool
+    {
+        return AutoPostDevelopmentFeeAction::excludeFromRevenue(JournalEntry::whereIn('source', [
+            JournalSource::BOOKING->value,
+            JournalSource::AUTO_BOOKING->value,
+        ]))
+            ->where('reference', $booking->file_no)
+            ->whereNull('reversed_at')
+            ->exists();
     }
 
     /**
@@ -114,10 +124,6 @@ class AutoPostBookingPaymentAction
      */
     public function syncToPaidAmount(Booking $booking, ?Booking $previous = null): void
     {
-        if ($booking->pay_method === PayMethod::Insurance) {
-            return;
-        }
-
         $revenueEntries = AutoPostDevelopmentFeeAction::excludeFromRevenue(JournalEntry::whereIn('source', [
             JournalSource::BOOKING->value,
             JournalSource::AUTO_BOOKING->value,
@@ -139,6 +145,7 @@ class AutoPostBookingPaymentAction
         }
 
         $date = today()->toDateString();
+        $debitAccountId = $this->collectionAccountId($booking, $liveEntries);
 
         // The treasury follows these journal entries (CashTreasuryMirror):
         // reversing the cash entries and reposting the new total nets to the
@@ -164,7 +171,7 @@ class AutoPostBookingPaymentAction
         $this->journalService->record([
             'date' => $date,
             'description' => $this->narration('تعديل إيراد حجز', $booking, $toPost),
-            'debit_account_id' => $this->accountResolver->id($this->debitAccountCode($booking)),
+            'debit_account_id' => $debitAccountId,
             'credit_account_id' => $this->bookingRevenueAccount->idFor($booking),
             'amount' => $toPost,
             'source' => JournalSource::BOOKING,
@@ -187,17 +194,11 @@ class AutoPostBookingPaymentAction
      */
     public function mispostedEntries(Booking $booking, ?Booking $previous = null): Collection
     {
-        if ($booking->pay_method === PayMethod::Insurance) {
-            return new Collection;
-        }
-
         $creditId = $this->bookingRevenueAccount->idFor($booking);
         $visitDate = $booking->visit_date->toDateString();
-        $isMethodCorrected = $previous !== null
-            && $this->debitAccountCode($previous) !== $this->debitAccountCode($booking)
-            && (float) $booking->paid_amount <= (float) $previous->paid_amount;
+        $isMethodCorrected = $this->isMethodCorrected($booking, $previous);
         $isDateChanged = $previous !== null && $previous->visit_date?->toDateString() !== $visitDate;
-        $formerDebitId = $isMethodCorrected ? $this->accountResolver->id($this->debitAccountCode($previous)) : null;
+        $formerDebitId = $isMethodCorrected ? $this->accountResolver->id($this->debitAccountCode($previous->pay_method)) : null;
 
         return AutoPostDevelopmentFeeAction::excludeFromRevenue(JournalEntry::whereIn('source', [
             JournalSource::BOOKING->value,
@@ -220,10 +221,10 @@ class AutoPostBookingPaymentAction
         }
 
         $creditId = $this->bookingRevenueAccount->idFor($booking);
-        $debitId = $this->accountResolver->id($this->debitAccountCode($booking));
-        $formerDebitId = $previous !== null ? $this->accountResolver->id($this->debitAccountCode($previous)) : null;
+        $debitId = $this->accountResolver->id($this->debitAccountCode($booking->pay_method));
+        $formerDebitId = $previous !== null ? $this->accountResolver->id($this->debitAccountCode($previous->pay_method)) : null;
         $isDateChanged = $previous !== null && $previous->visit_date?->toDateString() !== $booking->visit_date->toDateString();
-        $isMethodCorrected = $previous !== null && (float) $booking->paid_amount <= (float) $previous->paid_amount;
+        $isMethodCorrected = $this->isMethodCorrected($booking, $previous);
 
         foreach ($entries as $entry) {
             $this->journalService->reverse(
@@ -252,14 +253,14 @@ class AutoPostBookingPaymentAction
     /**
      * Detailed بيان shared by every booking posting: who, what, where and how it was paid.
      */
-    private function narration(string $title, Booking $booking, float $amount): string
+    private function narration(string $title, Booking $booking, float $amount, ?PayMethod $tender = null): string
     {
         return JournalNarration::make($title, [
             'ملف' => $booking->file_no,
             'المريض' => $booking->patient_name,
             'الخدمة' => $booking->service_name,
             'القسم' => $booking->dept,
-            'طريقة الدفع' => $booking->pay_method,
+            'طريقة الدفع' => $tender ?? $booking->pay_method,
             'المبلغ' => JournalNarration::money($amount),
             'سعر الحجز' => JournalNarration::money($booking->price),
             'إجمالي المدفوع' => JournalNarration::money($booking->paid_amount),
@@ -267,9 +268,35 @@ class AutoPostBookingPaymentAction
         ]);
     }
 
-    private function debitAccountCode(Booking $booking): AccountCode
+    /**
+     * The edit corrected how the money was paid. Moving a booking to or from
+     * insurance / contract changes the deal, not where the money already sits.
+     */
+    private function isMethodCorrected(Booking $booking, ?Booking $previous): bool
     {
-        return match ($booking->pay_method) {
+        return $previous !== null
+            && ! $previous->pay_method->isThirdParty()
+            && ! $booking->pay_method->isThirdParty()
+            && $this->debitAccountCode($previous->pay_method) !== $this->debitAccountCode($booking->pay_method)
+            && (float) $booking->paid_amount <= (float) $previous->paid_amount;
+    }
+
+    /**
+     * Where a corrected amount is collected. An insurance / contract booking
+     * does not say how the patient paid, so it stays on the last account used.
+     *
+     * @param  Collection<int, JournalEntry>  $liveEntries
+     */
+    private function collectionAccountId(Booking $booking, Collection $liveEntries): string
+    {
+        $lastEntry = $booking->pay_method->isThirdParty() ? $liveEntries->sortBy('created_at')->last() : null;
+
+        return $lastEntry?->debit_account_id ?? $this->accountResolver->id($this->debitAccountCode($booking->pay_method));
+    }
+
+    private function debitAccountCode(?PayMethod $method): AccountCode
+    {
+        return match ($method) {
             PayMethod::Card, PayMethod::Transfer => AccountCode::BANK,
             default => AccountCode::CASH,
         };

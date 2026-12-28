@@ -16,6 +16,7 @@ use Modules\Booking\States\BookingStatus;
 use Modules\Doctor\Models\Doctor;
 use Modules\Insurance\Enums\CompanyStatus;
 use Modules\Insurance\Models\InsuranceCompany;
+use Modules\Surgery\Models\OrBed;
 use Stringable;
 
 class ListOptions implements Tool
@@ -31,11 +32,12 @@ class ListOptions implements Tool
         'booking_statuses',
         'pay_methods',
         'accounts',
+        'beds',
     ];
 
     public function description(): Stringable|string
     {
-        return 'List real, selectable options (departments, services, doctors, insurance companies, booking statuses, pay methods, postable ledger accounts — search by code or name). Use it before AskUserChoice so the popup shows actual values instead of guessed IDs.';
+        return 'List real, selectable options (departments, services, doctors, insurance companies, booking statuses, pay methods, postable ledger accounts — search by code or name, free operation beds). Use it before AskUserChoice so the popup shows actual values instead of guessed IDs.';
     }
 
     public function handle(Request $request): Stringable|string
@@ -59,6 +61,7 @@ class ListOptions implements Tool
             'booking_statuses' => $this->bookingStatuses($search),
             'pay_methods' => $this->payMethods($search),
             'accounts' => $this->accounts($search, $limit),
+            'beds' => $this->beds($search),
         };
 
         $options = $options->values();
@@ -196,6 +199,28 @@ class ListOptions implements Tool
                 'label' => $method->label(),
                 'description' => null,
             ]);
+    }
+
+    /**
+     * Beds a surgery / lasik booking can take now.
+     *
+     * @return Collection<int, array{value: int, label: string, description: string|null}>
+     */
+    private function beds(string $search): Collection
+    {
+        return OrBed::free()
+            ->with('room')
+            ->orderBy('room_id')
+            ->orderBy('bed_number')
+            ->get()
+            ->map(fn (OrBed $bed): array => [
+                'value' => $bed->id,
+                'label' => "{$bed->room?->name} — سرير {$bed->bed_number}",
+                'description' => null,
+            ])
+            ->when($search !== '', fn ($beds) => $beds->filter(
+                fn (array $bed): bool => mb_stripos($bed['label'], $search) !== false
+            ));
     }
 
     private function doctorDepartments(Doctor $doctor): ?string

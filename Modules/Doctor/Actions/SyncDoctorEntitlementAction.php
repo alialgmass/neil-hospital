@@ -2,6 +2,7 @@
 
 namespace Modules\Doctor\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
 use Modules\Accounting\Actions\AutoPostDoctorDuesAction;
 use Modules\Accounting\Actions\AutoPostInsuranceDoctorCashPaymentAction;
 use Modules\Accounting\Enums\JournalSource;
@@ -200,20 +201,12 @@ class SyncDoctorEntitlementAction
         $doctor = Doctor::find($entitlement->doctor_id);
         $amount = (float) $entitlement->amount;
 
-        // Only insurance accruals are deferred to completion; every other
-        // source accrued when the entitlement was raised, before it settled.
+        // A settled contract fee was accrued before it could be paid out.
         if ($doctor === null || $amount <= 0 || $entitlement->source !== EntitlementSource::Insurance) {
             return;
         }
 
-        $alreadyAccrued = JournalEntry::where('reference', $booking->file_no)
-            ->whereIn('source', [JournalSource::DOCTOR_SHIFT->value, JournalSource::INSURANCE_DOCTOR_PAYMENT->value])
-            ->where('idempotency_key', 'like', 'doctor_entitlement:%')
-            ->whereNull('reversed_at')
-            ->whereNull('reversal_of_id')
-            ->exists();
-
-        if ($alreadyAccrued) {
+        if ($this->liveAccruals($booking)->exists()) {
             return;
         }
 
@@ -222,19 +215,27 @@ class SyncDoctorEntitlementAction
 
     private function syncAccrual(Booking $booking, Doctor $doctor, float $amount, EntitlementSource $source): void
     {
-        if (! $booking->canAccrueDoctorDues()) {
+        // Contract fees used to accrue at booking: one already in the ledger
+        // still follows an edit, but none is added before completion.
+        if (! $booking->canAccrueDoctorDues()
+            && ($source !== EntitlementSource::Contract || $this->liveAccruals($booking)->doesntExist())) {
             return;
         }
 
         $key = $this->idempotencyKey($booking, $amount, $source);
 
-        $alreadyPosted = JournalEntry::where('idempotency_key', $key)
-            ->whereNull('reversed_at')
-            ->exists();
+        // The same amount may be posted again after it was reversed (a fee
+        // changed and changed back): `{key}`, then `{key}:r1`, `{key}:r2`…
+        $postings = JournalEntry::where(fn (Builder $query) => $query
+            ->where('idempotency_key', $key)
+            ->orWhere('idempotency_key', 'like', "{$key}:r%"));
 
-        if ($alreadyPosted) {
+        if ((clone $postings)->whereNull('reversed_at')->exists()) {
             return;
         }
+
+        $earlierPostings = $postings->count();
+        $key .= $earlierPostings > 0 ? ":r{$earlierPostings}" : '';
 
         $this->reverseAccrual($booking);
 
@@ -262,13 +263,19 @@ class SyncDoctorEntitlementAction
         );
     }
 
-    private function reverseAccrual(Booking $booking): void
+    /** @return Builder<JournalEntry> */
+    private function liveAccruals(Booking $booking): Builder
     {
-        JournalEntry::where('reference', $booking->file_no)
+        return JournalEntry::where('reference', $booking->file_no)
             ->whereIn('source', [JournalSource::DOCTOR_SHIFT->value, JournalSource::INSURANCE_DOCTOR_PAYMENT->value])
             ->where('idempotency_key', 'like', 'doctor_entitlement:%')
             ->whereNull('reversed_at')
-            ->whereNull('reversal_of_id')
+            ->whereNull('reversal_of_id');
+    }
+
+    private function reverseAccrual(Booking $booking): void
+    {
+        $this->liveAccruals($booking)
             ->get()
             ->each(fn (JournalEntry $entry) => $this->journalService->reverse(
                 entry: $entry,

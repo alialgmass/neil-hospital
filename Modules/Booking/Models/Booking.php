@@ -16,6 +16,7 @@ use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Observers\BookingAccountingObserver;
 use Modules\Booking\States\BookingStatus;
+use Modules\Booking\States\CancelledState;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Booking\States\CompletedState;
 use Modules\Clinic\Models\ClinicSheet;
@@ -178,9 +179,40 @@ class Booking extends Model implements HasMedia
             || $this->status instanceof CompletedElectronicState;
     }
 
+    /**
+     * The patient owes money and nothing was recorded on the pay screen yet.
+     * Insurance / contract bookings follow their own cycle.
+     */
+    public function isAwaitingPayment(): bool
+    {
+        return $this->pay_status === PayStatus::Unpaid
+            && ! $this->pay_method->isThirdParty()
+            && blank($this->ins_company_id)
+            && round((float) $this->net_amount, 2) > 0;
+    }
+
+    /** An insurance / contract fee is earned when the case is done, not when it is booked. */
     public function canAccrueDoctorDues(): bool
     {
-        return ! $this->isInsurance() || $this->isCompleted();
+        return ! $this->pay_method->isThirdParty() || $this->isCompleted();
+    }
+
+    /**
+     * Delegated / anesthesia doctors have earned their flat fee: something was
+     * collected on the case, or it was closed out with nothing collected (their
+     * fee is then the primary doctor's debt).
+     */
+    public function accruesDelegatedDues(): bool
+    {
+        if ($this->status instanceof CancelledState) {
+            return false;
+        }
+
+        if ($this->pay_method->isThirdParty()) {
+            return $this->isCompleted();
+        }
+
+        return (float) $this->paid_amount > 0 || $this->pay_status === PayStatus::Paid;
     }
 
     /**

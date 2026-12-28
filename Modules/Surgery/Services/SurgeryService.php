@@ -2,6 +2,7 @@
 
 namespace Modules\Surgery\Services;
 
+use App\Enums\Department;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +20,7 @@ use Modules\Surgery\Models\OrBed;
 use Modules\Surgery\Models\OrRoom;
 use Modules\Surgery\Models\Surgery;
 use Modules\Surgery\Repositories\Contracts\SurgeryRepositoryInterface;
+use Modules\Surgery\States\CancelledState;
 use Modules\Surgery\States\CompletedState;
 use Modules\Surgery\States\InProgressState;
 use Modules\Surgery\States\PrepState;
@@ -43,10 +45,31 @@ class SurgeryService
         return $this->surgeryRepository->findByBooking($bookingId);
     }
 
-    public function schedule(SurgeryData $data): Surgery
+    /** What the form left empty is taken from the booking, when given. */
+    public function schedule(SurgeryData $data, ?Booking $booking = null): Surgery
     {
         return $this->surgeryRepository->create([
             'booking_id' => $data->bookingId,
+            'dept' => $data->dept,
+            'or_bed_id' => $data->orBedId,
+            'bed_no' => $data->bedNo,
+            'surgeon_id' => $data->surgeonId ?? $booking?->doctor_id,
+            'eye' => $data->eye ?? $booking?->eye_side,
+            'procedure' => $data->procedure ?? ($booking?->dept === $data->dept ? $booking->service_name : null),
+            'anaesthesia' => $data->anaesthesia,
+            'status' => $data->status,
+            'pre_op_notes' => $data->preOpNotes,
+            'scheduled_at' => $data->scheduledAt,
+        ]);
+    }
+
+    /** A field left empty keeps its recorded value instead of wiping it. */
+    public function update(string $id, SurgeryData $data): Surgery
+    {
+        // A case moved to a department without beds gives its bed back.
+        $releasedBed = $data->dept->usesBeds() ? [] : ['or_bed_id' => null];
+
+        return $this->surgeryRepository->update($id, $releasedBed + array_filter([
             'dept' => $data->dept,
             'or_bed_id' => $data->orBedId,
             'bed_no' => $data->bedNo,
@@ -57,29 +80,33 @@ class SurgeryService
             'status' => $data->status,
             'pre_op_notes' => $data->preOpNotes,
             'scheduled_at' => $data->scheduledAt,
-        ]);
-    }
-
-    public function update(string $id, SurgeryData $data): Surgery
-    {
-        return $this->surgeryRepository->update($id, [
-            'or_bed_id' => $data->orBedId,
-            'bed_no' => $data->bedNo,
-            'surgeon_id' => $data->surgeonId,
-            'eye' => $data->eye,
-            'procedure' => $data->procedure,
-            'anaesthesia' => $data->anaesthesia,
-            'status' => $data->status,
-            'pre_op_notes' => $data->preOpNotes,
-            'scheduled_at' => $data->scheduledAt,
-        ]);
+        ], fn (mixed $value): bool => $value !== null));
     }
 
     public function updateStatusByBooking(string $bookingId, string $status): void
     {
         $surgery = $this->findByBooking($bookingId);
+
+        // The laser screen has no progress steps, so its case closes together
+        // with the booking.
+        if ($surgery && $surgery->dept === Department::Laser && $status === CompletedState::$name) {
+            $surgery->update(['status' => CompletedState::$name, 'ended_at' => $surgery->ended_at ?? now()]);
+
+            return;
+        }
+
         if ($surgery) {
             app(UpdateSurgeryStatusAction::class)->execute($surgery->id, $status);
+        }
+    }
+
+    /** Closes an unfinished case whose booking is deleted or leaves operations. */
+    public function cancelByBooking(string $bookingId): void
+    {
+        $surgery = $this->findByBooking($bookingId);
+
+        if ($surgery?->status->canTransitionTo(CancelledState::class)) {
+            app(UpdateSurgeryStatusAction::class)->execute($surgery->id, CancelledState::$name);
         }
     }
 
@@ -91,6 +118,7 @@ class SurgeryService
     public function isBedAvailable(int $bedId, string $scheduledAt, ?string $excludeSurgeryId = null): bool
     {
         return ! Surgery::where('or_bed_id', $bedId)
+            ->whereHas('booking')
             ->when($excludeSurgeryId, fn ($q) => $q->where('id', '!=', $excludeSurgeryId))
             ->where(function ($query) use ($scheduledAt) {
                 // 1. Physically occupied by an active surgery right now
@@ -119,11 +147,18 @@ class SurgeryService
         });
     }
 
-    /** Bookings that have no active surgery row yet (for the scheduling dropdown). */
+    /**
+     * Bookings still to be placed (for the scheduling dropdown): no active
+     * case yet, or one opened by the booking itself that still needs its bed
+     * — or, for laser, which has no beds, its appointment.
+     */
     public function getUnscheduledBookings(string $dept): Collection
     {
         $scheduledIds = Surgery::where('dept', $dept)
             ->whereIn('status', [ScheduledState::$name, PrepState::$name, InProgressState::$name])
+            ->where(fn ($query) => $query
+                ->where('status', '!=', ScheduledState::$name)
+                ->orWhereNotNull($dept === Department::Laser->value ? 'scheduled_at' : 'or_bed_id'))
             ->pluck('booking_id');
 
         return Booking::where('dept', $dept)
@@ -144,7 +179,7 @@ class SurgeryService
         return OrRoom::with(['beds' => function ($q) use ($date) {
             $q->orderBy('bed_number')
                 ->with(['surgery' => function ($sq) use ($date) {
-                    $sq->where(function ($statusQuery) use ($date) {
+                    $sq->whereHas('booking')->where(function ($statusQuery) use ($date) {
                         $statusQuery->whereIn('status', [ScheduledState::$name, PrepState::$name, InProgressState::$name])
                             ->orWhere(function ($completedQuery) use ($date) {
                                 $completedQuery->where('status', CompletedState::$name)
@@ -165,7 +200,7 @@ class SurgeryService
         return OrRoom::with(['beds' => function ($q) {
             $q->orderBy('bed_number')
                 ->with(['surgery' => function ($sq) {
-                    $sq->whereIn('status', [ScheduledState::$name, PrepState::$name, InProgressState::$name]);
+                    $sq->whereHas('booking')->whereIn('status', [ScheduledState::$name, PrepState::$name, InProgressState::$name]);
                 }]);
         }])->orderBy('name')->get();
     }

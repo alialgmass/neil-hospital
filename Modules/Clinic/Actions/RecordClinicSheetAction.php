@@ -4,6 +4,7 @@ namespace Modules\Clinic\Actions;
 
 use App\Services\ActivityLogService;
 use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
+use Modules\Booking\States\CompletedState;
 use Modules\Clinic\DTOs\ClinicSheetData;
 use Modules\Clinic\Models\ClinicSheet;
 use Modules\Clinic\Repositories\Contracts\ClinicSheetRepositoryInterface;
@@ -54,9 +55,12 @@ class RecordClinicSheetAction
             'evaluated_at' => $data->evaluatedAt,
         ]);
 
-        // Auto-advance booking to completed
-        $booking = $this->bookingRepository->updateStatus($data->bookingId, 'completed');
-        $this->syncDoctorEntitlement->execute($booking);
+        // Auto-advance booking to completed — once it is paid. The sheet itself
+        // is saved either way.
+        if (! $this->bookingRepository->findOrFail($data->bookingId)->isAwaitingPayment()) {
+            $booking = $this->bookingRepository->updateStatus($data->bookingId, CompletedState::$name);
+            $this->syncDoctorEntitlement->execute($booking);
+        }
 
         $this->activityLog->log(
             action: 'clinic_sheet_recorded',

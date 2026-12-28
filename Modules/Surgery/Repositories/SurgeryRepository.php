@@ -23,9 +23,14 @@ class SurgeryRepository extends BaseRepository implements SurgeryRepositoryInter
             'booking.doctorDelegations.doctor:id,name',
             'surgeon:id,name',
         ])
+            // The table's engine has no cascade, so a deleted booking can
+            // leave its case behind with no patient and no service.
+            ->whereHas('booking')
             ->where('dept', $dept)
             ->when($status, fn ($q) => $q->where('status', $status))
-            ->latest('scheduled_at')
+            // A case opened by its booking has no appointment yet: rank it by
+            // when it was booked instead of dropping it to the last page.
+            ->orderByRaw('COALESCE(scheduled_at, created_at) DESC')
             ->paginate($perPage);
     }
 

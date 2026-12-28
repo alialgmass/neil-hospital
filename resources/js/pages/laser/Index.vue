@@ -8,10 +8,16 @@ import DataTable from '@/components/shared/DataTable.vue';
 import Modal from '@/components/shared/Modal.vue';
 import StatCard from '@/components/shared/StatCard.vue';
 import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
+import { caseService } from '@/utils/surgeryCase';
 
 interface Surgery {
     id: string;
-    booking: { file_no: string; patient_name: string };
+    booking: {
+        file_no: string;
+        patient_name: string;
+        service_name?: string | null;
+        eye_side?: 'OD' | 'OS' | 'OU' | null;
+    };
     procedure: string;
     eye: 'OD' | 'OS' | 'OU' | null;
     surgeon: { id: string; name: string } | null;
@@ -28,7 +34,12 @@ interface Paginator {
 
 const props = defineProps<{
     surgeries: Paginator;
-    bookings: { id: string; file_no: string; patient_name: string }[];
+    bookings: {
+        id: string;
+        file_no: string;
+        patient_name: string;
+        service_name?: string | null;
+    }[];
     doctors: { id: string; name: string }[];
     dept: string;
     filters: { status?: string };
@@ -48,7 +59,7 @@ const columns = [
     { key: 'scheduled_at', label: 'الموعد', sortable: true },
     { key: 'file_no', label: 'رقم الملف' },
     { key: 'patient', label: 'المريض' },
-    { key: 'procedure', label: 'نوع الليزر' },
+    { key: 'procedure', label: 'الخدمة' },
     { key: 'eye', label: 'العين' },
     { key: 'surgeon', label: 'الطبيب' },
     { key: 'status', label: 'الحالة' },
@@ -241,8 +252,15 @@ const laserProcedures = [
             <template #cell-patient="{ row }">{{
                 (row as Surgery).booking?.patient_name ?? '—'
             }}</template>
-            <template #cell-eye="{ value }">{{
-                value ? (eyeLabel[value as string] ?? value) : '—'
+            <template #cell-procedure="{ row }">{{
+                caseService(row as Surgery) ?? '—'
+            }}</template>
+            <template #cell-eye="{ row }">{{
+                eyeLabel[
+                    (row as Surgery).eye ??
+                        (row as Surgery).booking?.eye_side ??
+                        ''
+                ] ?? '—'
             }}</template>
             <template #cell-surgeon="{ row }">{{
                 (row as Surgery).surgeon?.name ?? '—'
@@ -290,7 +308,8 @@ const laserProcedures = [
                             :key="b.id"
                             :value="b.id"
                         >
-                            {{ b.file_no }} — {{ b.patient_name }}
+                            {{ b.file_no }} — {{ b.patient_name }} —
+                            {{ b.service_name || 'بدون خدمة' }}
                         </option>
                     </select>
                     <p

@@ -176,7 +176,8 @@ function close() {
                     <select v-model="form.booking_id" class="field-input">
                         <option value="">— اختر المريض —</option>
                         <option v-for="b in bookings" :key="b.id" :value="b.id">
-                            {{ b.file_no }} — {{ b.patient_name }}
+                            {{ b.file_no }} — {{ b.patient_name }} —
+                            {{ b.service_name || 'بدون خدمة' }}
                         </option>
                     </select>
                     <p v-if="form.errors.booking_id" class="field-error">

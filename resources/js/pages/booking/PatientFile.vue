@@ -769,7 +769,7 @@ function isImage(mime: string): boolean {
                         </p>
                         <div>
                             <span class="text-hospital-text-3">الإجراء: </span
-                            >{{ booking.surgery.procedure }}
+                            >{{ booking.surgery.procedure || booking.service_name || '—' }}
                             <span
                                 v-if="booking.surgery.eye"
                                 class="text-hospital-text-3"

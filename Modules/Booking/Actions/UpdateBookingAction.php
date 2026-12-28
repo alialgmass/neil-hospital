@@ -2,7 +2,6 @@
 
 namespace Modules\Booking\Actions;
 
-use App\Enums\Department;
 use App\Services\ActivityLogService;
 use BackedEnum;
 use Illuminate\Database\QueryException;
@@ -14,39 +13,40 @@ use Modules\Booking\Services\BookingService;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Insurance\Models\InsuranceClaim;
 use Modules\Insurance\States\DraftState;
-use Modules\Surgery\Actions\ScheduleSurgeryAction;
-use Modules\Surgery\DTOs\SurgeryData;
+use Modules\Surgery\Actions\SyncBookingSurgeryAction;
 
 class UpdateBookingAction
 {
     public function __construct(
         private readonly BookingService $bookingService,
-        private readonly ScheduleSurgeryAction $scheduleSurgery,
+        private readonly SyncBookingSurgeryAction $syncSurgery,
         private readonly ActivityLogService $activityLog,
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly ResyncBookingAccountingAction $resyncBookingAccounting,
+        private readonly ReleaseInsuranceClaimAction $releaseInsuranceClaim,
     ) {}
 
     public function execute(string $id, BookingData $data): Booking
     {
         $old = $this->bookingService->findOrFail($id);
+        $leavesInsurer = ! $data->insCompanyId && filled($old->ins_company_id);
+
+        if ($leavesInsurer) {
+            $this->releaseInsuranceClaim->assertReleasable($old);
+        }
 
         $booking = $this->bookingService->update($id, $data);
 
-        $this->syncInsuranceClaim($booking, $old, $data);
+        if ($leavesInsurer) {
+            $this->releaseInsuranceClaim->execute($booking);
+        } elseif ($data->insCompanyId) {
+            $this->syncInsuranceClaim($booking, $old, $data);
+        }
 
         $this->syncDoctorEntitlement->execute($booking);
 
-        if (in_array($data->dept, [Department::Surgery, Department::Lasik])) {
-            $this->scheduleSurgery->execute(new SurgeryData(
-                bookingId: $booking->id,
-                dept: $data->dept,
-                orBedId: $data->bedId,
-                surgeonId: $data->doctorId,
-                eye: $data->eyeSide,
-            ));
-        }
+        $this->syncSurgery->execute($booking, $old, $data->bedId);
 
         if ($this->changesAccountedAmounts($old, $booking)) {
             $this->resyncBookingAccounting->execute(
@@ -100,6 +100,7 @@ class UpdateBookingAction
     /**
      * Keep the booking's insurance claim in sync with edits.
      * - No claim yet and a company is now set → create one (mirrors CreateBookingAction).
+     * - The company was removed → ReleaseInsuranceClaimAction, not here.
      * - A claim already exists and is still a draft → refresh it in place so a changed
      *   company or amount doesn't leave a stale claim behind.
      * - A claim exists but has already moved past draft (submitted/approved/paid) → leave
@@ -108,10 +109,6 @@ class UpdateBookingAction
      */
     private function syncInsuranceClaim(Booking $booking, Booking $old, BookingData $data): void
     {
-        if (! $data->insCompanyId) {
-            return;
-        }
-
         $patientShare = max(0, $data->price - $data->discount - $data->insAmount);
 
         $claimAttributes = [

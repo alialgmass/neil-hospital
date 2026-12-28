@@ -31,6 +31,8 @@ interface DoctorSummary {
     total_claims: number;
     paid_amount: number;
     net_due: number;
+    /** The part of net_due not payable yet (uncollected / uncompleted cases). */
+    expected_dues: number;
 }
 
 interface SupplyItem {
@@ -60,6 +62,8 @@ interface ClaimRow {
     ins_amount: number | null;
     is_insurance?: boolean;
     dr_share: number;
+    /** Not payable yet: nothing collected, or the case is not completed. */
+    is_expected?: boolean;
     debt_incurred?: number;
     delegated_total?: number;
     delegation_lines?: DelegationLine[];
@@ -95,6 +99,8 @@ interface Claims {
     total_claims: number;
     paid_amount: number;
     net_due: number;
+    /** The part of net_due not payable yet (uncollected / uncompleted cases). */
+    expected_dues: number;
     /** What is due over all the doctor's periods (negative: owed to the hospital). */
     overall_net_due?: number;
     /** The most that may be paid now for this period. */
@@ -263,8 +269,8 @@ async function openPay(summary?: DoctorSummary) {
         payForm.period_to = props.claims.period_to;
     } else if (summary) {
         payForm.doctor_id = summary.doctor.id;
-        payForm.amount = summary.net_due;
-        payNetDue.value = summary.net_due;
+        payForm.amount = dueNow(summary);
+        payNetDue.value = dueNow(summary);
         payUnpostedDebt.value = 0;
         payForm.period_from = fromFilter.value;
         payForm.period_to = toFilter.value;
@@ -357,6 +363,11 @@ const grandDue = computed(() =>
 const grandOwed = computed(() =>
     props.summaries.reduce((s, d) => s + Math.max(-d.net_due, 0), 0),
 );
+
+/** Net due without the dues that are only expected. */
+function dueNow(figures: { net_due: number; expected_dues: number }): number {
+    return Number((figures.net_due - figures.expected_dues).toFixed(2));
+}
 
 const claimsPayable = computed(
     () => props.claims?.payable ?? Math.max(props.claims?.net_due ?? 0, 0),
@@ -629,6 +640,11 @@ function printInvoice() {
                             :class="netClass(s.net_due)"
                         >
                             {{ fmtNet(s.net_due) }}
+                            <span
+                                v-if="s.expected_dues > 0"
+                                class="block text-[10px] font-normal text-hospital-text-3"
+                                >منها متوقع: {{ fmt(s.expected_dues) }}</span
+                            >
                         </td>
                         <td class="px-4 py-3" @click.stop>
                             <div
@@ -641,7 +657,7 @@ function printInvoice() {
                                     تفاصيل
                                 </button>
                                 <button
-                                    v-if="s.net_due > 0"
+                                    v-if="dueNow(s) > 0"
                                     class="rounded-[6px] bg-hospital-success px-2.5 py-1 text-[10px] font-bold text-white transition-all hover:bg-hospital-success/90 disabled:cursor-not-allowed disabled:opacity-50"
                                     @click="openPay(s)"
                                     :disabled="!canPay"
@@ -791,9 +807,19 @@ function printInvoice() {
                     </div>
                 </div>
 
+                <!-- Uncollected / uncompleted cases can't be paid out yet -->
+                <div
+                    v-if="claims.expected_dues > 0"
+                    class="shrink-0 border-b border-hospital-border bg-white px-4 py-3 text-xs text-hospital-text-2"
+                >
+                    منها متوقع (حالات لم تُحصَّل أو لم تكتمل):
+                    {{ fmt(claims.expected_dues) }} — المتاح للصرف الآن:
+                    {{ fmt(claimsPayable) }}
+                </div>
+
                 <!-- Another period lowers what may be paid now -->
                 <div
-                    v-if="claims.net_due > 0 && claimsPayable < claims.net_due"
+                    v-if="dueNow(claims) > 0 && claimsPayable < dueNow(claims)"
                     class="shrink-0 border-b border-hospital-border bg-hospital-danger-pale/50 px-4 py-3 text-xs"
                 >
                     الصافي على كل الفترات:
@@ -1021,6 +1047,12 @@ function printInvoice() {
                                         class="px-4 py-2.5 text-left font-mono text-xs font-semibold text-hospital-primary"
                                     >
                                         {{ fmt(row.dr_share) }}
+                                        <span
+                                            v-if="row.is_expected"
+                                            class="block text-[10px] font-normal text-hospital-text-3"
+                                            title="لم يُحصَّل أو لم يكتمل بعد — غير متاح للصرف"
+                                            >متوقع</span
+                                        >
                                     </td>
                                     <td
                                         class="px-4 py-2.5 text-left font-mono text-xs"

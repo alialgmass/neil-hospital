@@ -2,11 +2,12 @@
 import { CalendarPlus } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions';
+import { caseService } from '@/utils/surgeryCase';
 
 interface Surgery {
     id: string;
     dept: string;
-    booking: { file_no: string; patient_name: string };
+    booking: { file_no: string; patient_name: string; service_name?: string | null };
     procedure: string;
     eye: 'OD' | 'OS' | 'OU' | null;
     surgeon: { id: string; name: string } | null;
@@ -133,7 +134,7 @@ function isOwnDept(surgery: Surgery): boolean {
                     <p class="mb-1 text-[14px] font-extrabold leading-tight">
                         {{ item.surgery.booking?.patient_name ?? '—' }}
                     </p>
-                    <p class="bed-info-row"><span>الإجراء:</span><strong>{{ item.surgery.procedure || '—' }}</strong></p>
+                    <p class="bed-info-row"><span>الإجراء:</span><strong>{{ caseService(item.surgery) ?? '—' }}</strong></p>
                     <p class="bed-info-row">
                         <span>الطبيب:</span><strong>{{ item.surgery.surgeon?.name ?? '—' }}</strong>
                     </p>

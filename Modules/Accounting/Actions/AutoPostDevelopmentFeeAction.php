@@ -51,7 +51,7 @@ class AutoPostDevelopmentFeeAction
 
     public function execute(Booking $booking): void
     {
-        if ($booking->pay_method !== PayMethod::Cash) {
+        if (! $this->isChargeable($booking)) {
             return;
         }
 
@@ -170,7 +170,7 @@ class AutoPostDevelopmentFeeAction
             return;
         }
 
-        $fee = $booking->pay_method === PayMethod::Cash ? round($this->resolveFee($booking) ?? 0.0, 2) : 0.0;
+        $fee = $this->isChargeable($booking) ? round($this->resolveFee($booking) ?? 0.0, 2) : 0.0;
         $revenueAccountId = (string) $this->bookingRevenueAccount->idFor($booking);
 
         $isAligned = $transfers->every(fn (JournalEntry $entry): bool => round((float) $entry->amount, 2) === $fee)
@@ -194,6 +194,27 @@ class AutoPostDevelopmentFeeAction
         }
 
         $this->execute($booking);
+    }
+
+    /**
+     * The fee is due once any part of a private booking was collected in
+     * cash: finishing it by card does not give the fee back.
+     */
+    private function isChargeable(Booking $booking): bool
+    {
+        if ($booking->pay_method === PayMethod::Cash) {
+            return true;
+        }
+
+        return ! $booking->pay_method->isThirdParty()
+            && self::excludeFromRevenue(JournalEntry::whereIn('source', [
+                JournalSource::BOOKING->value,
+                JournalSource::AUTO_BOOKING->value,
+            ]))
+                ->where('reference', $booking->file_no)
+                ->where('debit_account_id', $this->accountResolver->id(AccountCode::CASH))
+                ->whereNull('reversed_at')
+                ->exists();
     }
 
     /**

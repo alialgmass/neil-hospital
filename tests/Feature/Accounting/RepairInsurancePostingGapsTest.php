@@ -13,7 +13,10 @@ use Modules\Booking\Actions\UpdateBookingStatusAction;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\InsuranceCompany;
 use Modules\Booking\Models\Service;
+use Modules\Doctor\Actions\RecordDoctorPaymentAction;
+use Modules\Doctor\Enums\EntitlementStatus;
 use Modules\Doctor\Models\Doctor;
+use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Services\DoctorClaimsService;
 use Modules\Insurance\Models\InsuranceClaim;
 use Spatie\Permission\Models\Permission;
@@ -59,11 +62,17 @@ class RepairInsurancePostingGapsTest extends TestCase
         return Booking::firstOrFail();
     }
 
+    /**
+     * A payout from before payouts were limited to completed cases: the fee
+     * was settled while the booking was still open.
+     */
     private function payDoctor(float $amount): void
     {
-        $this->actingAs($this->user)->post('/dr-claims/pay', [
+        app(RecordDoctorPaymentAction::class)->execute([
             'doctor_id' => $this->doctor->id, 'amount' => $amount, 'paid_at' => today()->toDateString(), 'method' => 'cash',
-        ])->assertRedirect()->assertSessionHasNoErrors();
+        ]);
+
+        DoctorEntitlement::where('doctor_id', $this->doctor->id)->update(['status' => EntitlementStatus::Settled]);
     }
 
     private function doctorPayableBalance(): float

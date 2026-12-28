@@ -8,6 +8,7 @@ import DataTable from '@/components/shared/DataTable.vue';
 import DoctorDelegationPanel from '@/components/shared/DoctorDelegationPanel.vue';
 import DoctorDelegationRoleFields from '@/components/shared/DoctorDelegationRoleFields.vue';
 import Modal from '@/components/shared/Modal.vue';
+import OffBoardCases from '@/components/shared/OffBoardCases.vue';
 import SearchableSelect from '@/components/shared/SearchableSelect.vue';
 import StatCard from '@/components/shared/StatCard.vue';
 import {
@@ -18,6 +19,7 @@ import { useSupplyRows } from '@/composables/useSupplyRows';
 import { formatShortDate } from '@/lib/date';
 import surgeryRoutes from '@/routes/surgery';
 import { delegationAmountError } from '@/utils/delegations';
+import { caseService } from '@/utils/surgeryCase';
 
 interface SupplyUsedItem {
     inventory_item_id: string;
@@ -757,6 +759,8 @@ function updateStatus(newStatus: string) {
 
                 toast.success('تم تحديث حالة العملية');
             },
+            onError: (errors) =>
+                toast.error(Object.values(errors)[0] ?? 'تعذر تحديث الحالة'),
         },
     );
 }
@@ -935,6 +939,13 @@ if (props.prefill) {
         <StatCard label="تكلفة المستلزمات" :value="supplyTotal.toLocaleString('en-US')" unit="ج.م" color="accent" :icon="Package" />
     </div>
 
+    <OffBoardCases
+        v-if="viewMode === 'grid'"
+        :surgeries="surgeries.data"
+        :or-rooms="orRooms"
+        @open="openCase($event)"
+    />
+
     <!-- ── GRID VIEW (3 cols — matches HTML design) ── -->
     <div
         v-if="viewMode === 'grid'"
@@ -994,7 +1005,7 @@ if (props.prefill) {
                 </p>
                 <p class="bed-info-row">
                     <span>العملية:</span
-                    ><strong>{{ item.surgery.procedure || '—' }}</strong>
+                    ><strong>{{ caseService(item.surgery) ?? '—' }}</strong>
                 </p>
                 <p class="bed-info-row">
                     <span>الطبيب:</span
@@ -1112,8 +1123,11 @@ if (props.prefill) {
         <template #cell-patient="{ row }">{{
             (row as Surgery).booking?.patient_name ?? '—'
         }}</template>
-        <template #cell-eye="{ value }">{{
-            value ? (eyeLabel[value as string] ?? value) : '—'
+        <template #cell-procedure="{ row }">{{
+            caseService(row as Surgery) ?? '—'
+        }}</template>
+        <template #cell-eye="{ row }">{{
+            eyeLabel[eyeFor(row as Surgery) ?? ''] ?? '—'
         }}</template>
         <template #cell-surgeon="{ row }">{{
             (row as Surgery).surgeon?.name ?? '—'
@@ -1181,7 +1195,7 @@ if (props.prefill) {
                         {{ selectedCase.booking?.patient_name ?? '—' }}
                     </div>
                     <div class="text-[12px] opacity-75">
-                        {{ selectedCase.procedure || 'عملية' }}
+                        {{ caseService(selectedCase) ?? 'عملية' }}
                         <span v-if="selectedCase.bed_no">
                             — سرير {{ selectedCase.bed_no }}</span
                         >
@@ -2140,7 +2154,8 @@ if (props.prefill) {
                     >
                         <option value="">— اختر المريض —</option>
                         <option v-for="b in bookings" :key="b.id" :value="b.id">
-                            {{ b.file_no }} — {{ b.patient_name }}
+                            {{ b.file_no }} — {{ b.patient_name }} —
+                            {{ b.service_name || 'بدون خدمة' }}
                         </option>
                     </select>
                     <p

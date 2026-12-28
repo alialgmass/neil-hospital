@@ -3,9 +3,11 @@
 namespace Modules\Doctor\Models;
 
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\Service;
 use Modules\Doctor\Enums\DelegationRole;
@@ -32,6 +34,22 @@ class BookingDoctorDelegation extends Model
         'role' => DelegationRole::class,
         'status' => DelegationStatus::class,
     ];
+
+    /**
+     * The fee's live accrual on the delegated doctor's account, posted by
+     * either the cash or the insurance / contract path.
+     *
+     * @return Builder<JournalEntry>
+     */
+    public function liveAccruals(): Builder
+    {
+        return JournalEntry::query()
+            ->where(fn (Builder $query) => $query
+                ->where('idempotency_key', 'like', "doctor_dues:delegate:{$this->id}:%")
+                ->orWhere('idempotency_key', 'like', "doctor_delegation_entitlement:%:{$this->id}%"))
+            ->whereNull('reversed_at')
+            ->whereNull('reversal_of_id');
+    }
 
     public function booking(): BelongsTo
     {

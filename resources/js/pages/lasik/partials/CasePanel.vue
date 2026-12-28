@@ -9,6 +9,7 @@ import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermission
 import type { SupplyPayloadItem } from '@/composables/useSupplyRows';
 import { useSupplyRows } from '@/composables/useSupplyRows';
 import { delegationAmountError } from '@/utils/delegations';
+import { caseService } from '@/utils/surgeryCase';
 
 interface SupplyUsedItem {
     inventory_item_id: string;
@@ -355,7 +356,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
                             {{ surgery.booking?.patient_name ?? '—' }}
                         </div>
                         <div class="text-[12px] opacity-75">
-                            {{ surgery.procedure || 'عملية' }}
+                            {{ caseService(surgery) ?? 'عملية' }}
                             <span v-if="surgery.bed_no">
                                 — سرير {{ surgery.bed_no }}</span
                             >

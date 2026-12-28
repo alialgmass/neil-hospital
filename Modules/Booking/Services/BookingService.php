@@ -6,6 +6,7 @@ use App\Enums\Department;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
+use Modules\Booking\Actions\EnsureBookingIsPaidAction;
 use Modules\Booking\DTOs\BookingData;
 use Modules\Booking\DTOs\BookingFilterData;
 use Modules\Booking\Enums\PayMethod;
@@ -29,6 +30,7 @@ class BookingService
         private readonly BookingRepositoryInterface $bookingRepository,
         private readonly MrnGeneratorService $mrnGenerator,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
+        private readonly EnsureBookingIsPaidAction $ensureBookingIsPaid,
     ) {}
 
     /** @return array{services: Collection, insuranceCompanies: Collection, priceLists: Collection, doctors: Collection} */
@@ -121,8 +123,8 @@ class BookingService
      * The payment status follows the collected amount, never the client's
      * say-so. Nothing collected never turns a booking paid by itself: only a
      * new booking whose net due is 0 may be created paid, and an edit only
-     * keeps a booking that was already closed out at 0 (written off from the
-     * pay screen) as paid.
+     * keeps a booking that was already closed out (written off from the pay
+     * screen, with nothing or only a part collected) as paid.
      */
     private function resolvePayStatus(BookingData $data, float $paidAmount, ?Booking $current): PayStatus
     {
@@ -136,6 +138,13 @@ class BookingService
             return $isClosedOut ? PayStatus::Paid : PayStatus::Unpaid;
         }
 
+        if ($current !== null
+            && $current->pay_status === PayStatus::Paid
+            && round($paidAmount, 2) === round((float) $current->paid_amount, 2)
+            && ! $this->wasCollectedInFull($current)) {
+            return PayStatus::Paid;
+        }
+
         return $paidAmount >= $netDue ? PayStatus::Paid : PayStatus::Partial;
     }
 
@@ -145,7 +154,7 @@ class BookingService
     }
 
     /**
-     * A booking collected in full stays collected in full when its price is
+     * A booking collected in full stays collected in full when its net due is
      * corrected: when the edit leaves the collected amount as it was, it
      * follows the new net due (an extra collection or a refund), and the
      * revenue / doctor's dues are re-synced to it.
@@ -153,14 +162,22 @@ class BookingService
     private function resolvePaidAmountOnUpdate(BookingData $data, Booking $current): float
     {
         $storedPaid = round((float) $current->paid_amount, 2);
-        $wasCollectedInFull = $current->pay_status === PayStatus::Paid && $storedPaid > 0;
         $paidAmountUntouched = round($data->paidAmount, 2) === $storedPaid;
+        $isNetDueChanged = $this->netDue($data) !== round($current->net_amount, 2);
 
-        if ($wasCollectedInFull && $paidAmountUntouched) {
+        if ($this->wasCollectedInFull($current) && $paidAmountUntouched && $isNetDueChanged) {
             return $this->netDue($data);
         }
 
         return $data->paidAmount;
+    }
+
+    /** Paid, and by the patient: a part-paid booking that was written off is not. */
+    private function wasCollectedInFull(Booking $booking): bool
+    {
+        $paid = round((float) $booking->paid_amount, 2);
+
+        return $booking->pay_status === PayStatus::Paid && $paid > 0 && $paid >= round($booking->net_amount, 2);
     }
 
     public function update(string $id, BookingData $data): Booking
@@ -168,6 +185,18 @@ class BookingService
         $current = $this->bookingRepository->findOrFail($id);
         $paidAmount = $this->resolvePaidAmountOnUpdate($data, $current);
         $payStatus = $this->resolvePayStatus($data, $paidAmount, $current);
+
+        // Judged on the edited figures: the same edit may record the payment.
+        if (! $current->isCompleted() && (string) $data->status === CompletedState::$name) {
+            $this->ensureBookingIsPaid->execute((clone $current)->forceFill([
+                'price' => $data->price,
+                'discount' => $data->discount,
+                'ins_amount' => $data->insAmount,
+                'pay_method' => $data->payMethod,
+                'ins_company_id' => $data->insCompanyId,
+                'pay_status' => $payStatus,
+            ]));
+        }
 
         $booking = $this->bookingRepository->update($id, [
             'patient_name' => $data->patientName,

@@ -22,21 +22,21 @@ class ScheduleSurgeryAction
 
     public function execute(SurgeryData $data): Surgery
     {
+        $existing = $this->surgeryService->findByBooking($data->bookingId);
+
         if ($data->orBedId && $data->scheduledAt) {
-            if (! $this->surgeryService->isBedAvailable($data->orBedId, $data->scheduledAt)) {
+            if (! $this->surgeryService->isBedAvailable($data->orBedId, $data->scheduledAt, $existing?->id)) {
                 throw ValidationException::withMessages([
                     'or_bed_id' => 'السرير المحدد محجوز في هذا الوقت.',
                 ]);
             }
         }
 
-        $existing = $this->surgeryService->findByBooking($data->bookingId);
+        $booking = Booking::findOrFail($data->bookingId);
 
-        if ($existing) {
-            $surgery = $this->surgeryService->update($existing->id, $data);
-        } else {
-            $surgery = $this->surgeryService->schedule($data);
-        }
+        $surgery = $existing
+            ? $this->surgeryService->update($existing->id, $data)
+            : $this->surgeryService->schedule($data, $booking);
 
         $this->activityLog->log(
             action: 'scheduled',
@@ -45,8 +45,9 @@ class ScheduleSurgeryAction
             description: "جدولة {$data->dept->label()} للحجز: {$data->bookingId}",
         );
 
-        $booking = Booking::findOrFail($data->bookingId);
-        $this->syncDelegations->execute($booking, $data->delegations);
+        if ($data->delegations !== null) {
+            $this->syncDelegations->execute($booking, $data->delegations);
+        }
 
         // Re-syncs the primary doctor's entitlement (now netted of the
         // delegated total) and, for insurance/contract bookings, immediately

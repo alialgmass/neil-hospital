@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import Badge from '@/components/shared/Badge.vue';
 import DataTable from '@/components/shared/DataTable.vue';
+import OffBoardCases from '@/components/shared/OffBoardCases.vue';
 import StatCard from '@/components/shared/StatCard.vue';
 import {
     NO_PERMISSION_TITLE,
@@ -12,6 +13,7 @@ import {
 } from '@/composables/usePermissions';
 import type { SupplyPayloadItem } from '@/composables/useSupplyRows';
 import lasikRoutes from '@/routes/lasik';
+import { caseService } from '@/utils/surgeryCase';
 import BedsGrid from './partials/BedsGrid.vue';
 import CasePanel from './partials/CasePanel.vue';
 import ReportModal from './partials/ReportModal.vue';
@@ -43,6 +45,8 @@ interface Surgery {
         id: string;
         file_no: string;
         patient_name: string;
+        service_name?: string | null;
+        eye_side?: 'OD' | 'OS' | 'OU' | null;
         doctor_delegations?: DelegationRow[];
     };
     procedure: string;
@@ -106,7 +110,13 @@ const props = defineProps<{
         name: string;
         default_dr_fee: number | null;
     }[];
-    bookings: { id: string; file_no: string; patient_name: string }[];
+    bookings: {
+        id: string;
+        file_no: string;
+        patient_name: string;
+        service_id?: string | null;
+        service_name?: string | null;
+    }[];
     dept: string;
     filters: { status?: string };
     revenue: number;
@@ -191,6 +201,8 @@ function updateStatus(newStatus: string) {
 
                 toast.success('تم تحديث حالة الجلسة');
             },
+            onError: (errors) =>
+                toast.error(Object.values(errors)[0] ?? 'تعذر تحديث الحالة'),
         },
     );
 }
@@ -341,6 +353,12 @@ const eyeLabel: Record<string, string> = {
         <StatCard label="مستلزمات مستخدمة" :value="supplyTotal.toLocaleString('en-US')" unit="ج.م" color="warning" :icon="Package" />
     </div>
 
+    <OffBoardCases
+        :surgeries="surgeries.data"
+        :or-rooms="orRooms"
+        @open="openCase($event)"
+    />
+
     <!-- Beds Grid -->
     <BedsGrid
         :or-rooms="orRooms"
@@ -392,8 +410,17 @@ const eyeLabel: Record<string, string> = {
             <template #cell-patient="{ row }">
                 {{ (row as Surgery).booking?.patient_name ?? '—' }}
             </template>
-            <template #cell-eye="{ value }">
-                {{ value ? (eyeLabel[value as string] ?? value) : '—' }}
+            <template #cell-procedure="{ row }">
+                {{ caseService(row as Surgery) ?? '—' }}
+            </template>
+            <template #cell-eye="{ row }">
+                {{
+                    eyeLabel[
+                        (row as Surgery).eye ??
+                            (row as Surgery).booking?.eye_side ??
+                            ''
+                    ] ?? '—'
+                }}
             </template>
             <template #cell-surgeon="{ row }">
                 {{ (row as Surgery).surgeon?.name ?? '—' }}

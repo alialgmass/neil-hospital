@@ -9,6 +9,11 @@ use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Models\DoctorPayment;
 
+/**
+ * Marks the doctor's dues a payout covers as settled, oldest first. A case
+ * that has not earned its fee yet (not completed, nothing collected) is
+ * skipped: payouts never cover it (DoctorClaimsService::payable()).
+ */
 class SettleDoctorEntitlementsAction
 {
     public function execute(DoctorPayment $payment): void
@@ -16,16 +21,20 @@ class SettleDoctorEntitlementsAction
         $pendingEntitlements = DoctorEntitlement::query()
             ->where('doctor_id', $payment->doctor_id)
             ->where('status', EntitlementStatus::Pending)
-            ->with('booking:id,visit_date')
+            ->with('booking')
             ->lockForUpdate()
-            ->get();
+            ->get()
+            ->filter(fn (DoctorEntitlement $entitlement): bool => $entitlement->booking?->canAccrueDoctorDues() ?? true)
+            ->values();
 
         $pendingDelegations = BookingDoctorDelegation::query()
             ->where('doctor_id', $payment->doctor_id)
             ->where('status', DelegationStatus::Pending)
-            ->with('booking:id,visit_date')
+            ->with('booking')
             ->lockForUpdate()
-            ->get();
+            ->get()
+            ->filter(fn (BookingDoctorDelegation $delegation): bool => $delegation->booking?->accruesDelegatedDues() ?? false)
+            ->values();
 
         if ($pendingEntitlements->isEmpty() && $pendingDelegations->isEmpty()) {
             return;

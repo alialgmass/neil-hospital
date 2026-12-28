@@ -2,7 +2,6 @@
 
 namespace Modules\Booking\Actions;
 
-use App\Enums\Department;
 use App\Services\ActivityLogService;
 use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Accounting\Actions\AutoPostDevelopmentFeeAction;
@@ -77,15 +76,8 @@ class CreateBookingAction
             }
         }
 
-        if (in_array($data->dept, [Department::Surgery, Department::Lasik])) {
-            $this->surgeryService->schedule(new SurgeryData(
-                bookingId: $booking->id,
-                dept: $data->dept,
-                orBedId: $data->bedId,
-                surgeonId: $data->doctorId,
-                eye: $data->eyeSide,
-                procedure: $data->serviceName,
-            ));
+        if ($data->dept->isOperation()) {
+            $this->surgeryService->schedule(SurgeryData::fromBooking($booking, $data->bedId));
         }
 
         // Automatic Accounting Entry — for whatever was collected at the
