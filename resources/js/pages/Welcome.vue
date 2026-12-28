@@ -113,6 +113,11 @@ const contactGroups = computed(() => {
         });
     }
 
+    // Too few details for two rows: show them side by side instead.
+    if (reach.length + visit.length <= 3) {
+        return [[...reach, ...visit]].filter((group) => group.length > 0);
+    }
+
     return [reach, visit].filter((group) => group.length > 0);
 });
 
@@ -223,7 +228,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                 <svg
                     aria-hidden="true"
                     viewBox="0 0 400 400"
-                    class="pointer-events-none absolute -end-28 top-8 size-60 text-hospital-accent md:-end-16 md:top-1/2 md:size-[36rem] md:-translate-y-1/2"
+                    class="pointer-events-none absolute -end-40 top-8 size-60 text-hospital-accent min-[380px]:-end-28 md:-end-32 md:size-80 lg:-end-16 lg:top-1/2 lg:size-[36rem] lg:-translate-y-1/2"
                     fill="none"
                     stroke="currentColor"
                 >
