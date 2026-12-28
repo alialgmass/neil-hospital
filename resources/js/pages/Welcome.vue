@@ -200,25 +200,47 @@ const contactTilePlain =
                 <svg
                     aria-hidden="true"
                     viewBox="0 0 400 400"
-                    class="pointer-events-none absolute -end-40 top-1/2 size-[36rem] -translate-y-1/2 text-hospital-accent opacity-15 md:-end-16 md:opacity-60"
+                    class="pointer-events-none absolute -end-28 top-8 size-60 text-hospital-accent md:-end-16 md:top-1/2 md:size-[36rem] md:-translate-y-1/2"
                     fill="none"
                     stroke="currentColor"
                 >
-                    <circle cx="200" cy="200" r="190" stroke-width="1" />
                     <circle
                         cx="200"
                         cy="200"
-                        r="135"
-                        stroke-width="50"
-                        stroke-dasharray="2 9"
+                        r="190"
+                        stroke-width="2"
+                        opacity="0.5"
                     />
-                    <circle cx="200" cy="200" r="100" stroke-width="2" />
                     <circle
                         cx="200"
                         cy="200"
-                        r="62"
+                        r="165"
                         fill="currentColor"
                         stroke="none"
+                        opacity="0.2"
+                    />
+                    <circle
+                        cx="200"
+                        cy="200"
+                        r="122"
+                        stroke-width="70"
+                        stroke-dasharray="3 6"
+                        opacity="0.75"
+                    />
+                    <circle
+                        cx="200"
+                        cy="200"
+                        r="78"
+                        class="fill-slate-950"
+                        stroke-width="4"
+                    />
+                    <circle
+                        cx="232"
+                        cy="166"
+                        r="16"
+                        class="fill-white"
+                        stroke="none"
+                        opacity="0.9"
                     />
                 </svg>
                 <div class="relative mx-auto max-w-6xl px-5 py-20 md:py-28">
