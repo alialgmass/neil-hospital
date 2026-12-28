@@ -88,9 +88,9 @@ onMounted(() => {
 onBeforeUnmount(() => heroObserver?.disconnect());
 
 const heroButton = `inline-flex min-h-14 items-center justify-center gap-2 rounded-lg border-2 px-7 py-3 text-lg font-bold transition-colors ${focusRing}`;
-const heroPrimary =
-    'border-white bg-white text-hospital-primary-dark hover:border-hospital-primary-pale hover:bg-hospital-primary-pale';
-const heroSecondary = 'border-white/60 text-white hover:bg-white/10';
+const heroPrimary = callTone;
+const heroSecondary =
+    'border-hms-blue/25 bg-white text-hms-blue hover:border-hms-blue';
 const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border font-bold ${focusRing}`;
 </script>
 
@@ -105,7 +105,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
 
     <div
         id="top"
-        class="flex min-h-screen flex-col bg-hospital-bg font-[Cairo,Tajawal,sans-serif] text-lg text-hospital-text dark:bg-slate-950 dark:text-slate-100"
+        class="landing-page flex min-h-screen flex-col bg-hms-bg font-[Cairo,Tajawal,sans-serif] text-lg text-hms-ink scheme-light"
     >
         <LandingHeader
             :name="seo.title"
@@ -114,9 +114,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
         />
 
         <main class="flex-1">
-            <section
-                class="relative overflow-hidden bg-hospital-primary-dark text-white"
-            >
+            <section class="relative overflow-hidden">
                 <div
                     :class="container"
                     class="relative z-1 pt-12 pb-10 md:pt-20 lg:flex lg:min-h-[34rem] lg:items-center lg:py-20"
@@ -125,19 +123,19 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                         class="flex max-w-xl flex-col items-start gap-5 md:gap-6"
                     >
                         <h1
-                            class="text-4xl leading-tight font-bold text-balance md:text-6xl md:leading-tight"
+                            class="text-4xl leading-tight font-bold text-balance text-hms-blue md:text-6xl md:leading-tight"
                         >
                             {{ seo.title }}
                         </h1>
                         <p
                             v-if="specialty"
-                            class="text-2xl font-semibold md:text-3xl"
+                            class="text-2xl font-semibold text-hms-teal-dark md:text-3xl"
                         >
                             {{ specialty }}
                         </p>
                         <p
                             v-if="intro"
-                            class="leading-loose text-pretty whitespace-pre-line text-white/90 md:text-xl md:leading-loose"
+                            class="leading-loose text-pretty whitespace-pre-line text-hms-muted md:text-xl md:leading-loose"
                         >
                             {{ intro }}
                         </p>
@@ -174,7 +172,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                         </div>
                         <p
                             v-if="contact.address"
-                            class="flex items-start gap-2 text-white/90"
+                            class="flex items-start gap-2 text-hms-muted"
                         >
                             <MapPin
                                 class="mt-1 size-5 shrink-0"
@@ -208,7 +206,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
         </main>
 
         <footer
-            class="bg-hospital-primary-dark text-base text-white"
+            class="bg-hms-blue-deep text-base text-white"
             :class="heroActionsPassed ? 'pb-24 sm:pb-0' : ''"
         >
             <div
@@ -233,7 +231,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
 
         <div
             v-if="heroActionsPassed"
-            class="fixed inset-x-0 bottom-0 z-10 flex gap-3 border-t-1 border-hospital-border bg-hospital-surface px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden dark:border-slate-700 dark:bg-slate-900"
+            class="fixed inset-x-0 bottom-0 z-10 flex gap-3 border-t-1 border-hms-line bg-white px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden"
         >
             <a
                 v-if="phoneHref"
@@ -256,3 +254,16 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
         </div>
     </div>
 </template>
+
+<style>
+/* This page is always light, whatever theme the staff screens use. */
+html:has(.landing-page) {
+    background-color: var(--color-hms-bg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html:has(.landing-page) {
+        scroll-behavior: smooth;
+    }
+}
+</style>

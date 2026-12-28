@@ -2,7 +2,7 @@
     <svg
         aria-hidden="true"
         viewBox="0 0 400 400"
-        class="pointer-events-none text-hospital-accent"
+        class="pointer-events-none text-hms-teal"
         fill="none"
         stroke="currentColor"
     >
@@ -27,7 +27,7 @@
             cx="200"
             cy="200"
             r="78"
-            class="pupil fill-slate-950"
+            class="pupil fill-hms-blue-deep"
             stroke-width="4"
         />
         <circle

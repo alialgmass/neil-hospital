@@ -27,7 +27,7 @@ type ContactItem = {
 };
 
 const tones = {
-    plain: 'border-hospital-border bg-hospital-bg [&>svg]:text-hospital-primary dark:border-slate-700 dark:bg-slate-800 dark:[&>svg]:text-sky-300',
+    plain: 'border-hms-line bg-white [&>svg]:text-hms-blue',
     call: callTone,
     whatsapp: whatsappTone,
 };
@@ -97,7 +97,7 @@ const items = computed<ContactItem[]>(() => {
     <section
         id="contact"
         aria-labelledby="contact-heading"
-        class="scroll-mt-18 border-t-1 border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
+        class="scroll-mt-18"
     >
         <div
             :class="container"
@@ -107,7 +107,7 @@ const items = computed<ContactItem[]>(() => {
                 <h2 id="contact-heading" :class="sectionHeading">تواصل معنا</h2>
                 <p
                     v-if="canContact"
-                    class="leading-relaxed text-pretty text-hospital-text-2 dark:text-slate-300"
+                    class="leading-relaxed text-pretty text-hms-muted"
                 >
                     للحجز أو الاستفسار قبل زيارتك.
                 </p>
@@ -143,7 +143,7 @@ const items = computed<ContactItem[]>(() => {
                                     dir="ltr"
                                     class="wrap-anywhere"
                                     :class="{
-                                        'font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300':
+                                        'font-semibold text-hms-blue underline underline-offset-4':
                                             !item.tone,
                                     }"
                                     >{{ item.value }}</bdi
@@ -154,8 +154,7 @@ const items = computed<ContactItem[]>(() => {
                                 v-if="item.action"
                                 class="font-semibold underline underline-offset-4"
                                 :class="{
-                                    'text-hospital-primary dark:text-sky-300':
-                                        !item.tone,
+                                    'text-hms-blue': !item.tone,
                                 }"
                                 >{{ item.action }}</span
                             >

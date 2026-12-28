@@ -43,7 +43,7 @@ function closeWithKeyboard(): void {
 
 <template>
     <header
-        class="sticky top-0 z-20 border-b border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
+        class="sticky top-0 z-20 border-b border-hms-line bg-white"
         @keydown.esc="closeWithKeyboard"
     >
         <div
@@ -66,7 +66,7 @@ function closeWithKeyboard(): void {
                 <Eye
                     v-else
                     aria-hidden="true"
-                    class="size-9 shrink-0 text-hospital-primary dark:text-sky-300"
+                    class="size-9 shrink-0 text-hms-blue"
                 />
                 <span
                     class="text-base leading-snug font-bold text-balance sm:text-lg"
@@ -80,7 +80,7 @@ function closeWithKeyboard(): void {
                         <a
                             :href="`#${section.id}`"
                             :class="focusRing"
-                            class="inline-flex min-h-11 items-center rounded-md px-3 text-base font-medium hover:bg-hospital-primary-pale hover:text-hospital-primary dark:hover:bg-slate-800 dark:hover:text-sky-300"
+                            class="inline-flex min-h-11 items-center rounded-md px-3 text-base font-medium hover:bg-hms-mint hover:text-hms-blue"
                             >{{ section.label }}</a
                         >
                     </li>
@@ -91,7 +91,7 @@ function closeWithKeyboard(): void {
                 <Link
                     :href="account.href"
                     :class="focusRing"
-                    class="hidden min-h-11 items-center rounded-md text-base font-medium text-hospital-text-2 underline underline-offset-4 hover:text-hospital-primary sm:inline-flex dark:text-slate-100 dark:hover:text-sky-300"
+                    class="hidden min-h-11 items-center rounded-md text-base font-medium text-hms-muted underline underline-offset-4 hover:text-hms-blue sm:inline-flex"
                     >{{ account.label }}</Link
                 >
                 <a
@@ -107,7 +107,7 @@ function closeWithKeyboard(): void {
                     ref="toggle"
                     type="button"
                     :class="focusRing"
-                    class="inline-flex size-11 items-center justify-center rounded-md hover:bg-hospital-primary-pale lg:hidden dark:hover:bg-slate-800"
+                    class="inline-flex size-11 items-center justify-center rounded-md hover:bg-hms-mint lg:hidden"
                     :aria-expanded="open"
                     aria-controls="landing-menu"
                     :aria-label="open ? 'إغلاق القائمة' : 'فتح القائمة'"
@@ -126,12 +126,9 @@ function closeWithKeyboard(): void {
             v-if="open"
             id="landing-menu"
             aria-label="أقسام الصفحة"
-            class="absolute inset-x-0 top-full max-h-[calc(100dvh-4.5rem)] overflow-y-auto border-b border-hospital-border bg-hospital-surface shadow-xl shadow-slate-950/10 lg:hidden dark:border-slate-800 dark:bg-slate-900"
+            class="absolute inset-x-0 top-full max-h-[calc(100dvh-4.5rem)] overflow-y-auto border-b border-hms-line bg-white shadow-xl shadow-hms-blue/10 lg:hidden"
         >
-            <ul
-                :class="container"
-                class="divide-y divide-hospital-border py-2 dark:divide-slate-800"
-            >
+            <ul :class="container" class="divide-y divide-hms-line py-2">
                 <li v-for="section in sections" :key="section.id">
                     <a
                         :href="`#${section.id}`"
@@ -145,7 +142,7 @@ function closeWithKeyboard(): void {
                     <Link
                         :href="account.href"
                         :class="focusRing"
-                        class="flex min-h-13 items-center text-lg font-medium text-hospital-primary dark:text-sky-300"
+                        class="flex min-h-13 items-center text-lg font-medium text-hms-blue"
                         >{{ account.label }}</Link
                     >
                 </li>

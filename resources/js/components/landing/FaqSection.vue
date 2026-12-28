@@ -49,15 +49,17 @@ const questions = computed(() => [
 </script>
 
 <template>
-    <section id="faq" aria-labelledby="faq-heading" class="scroll-mt-18">
+    <section
+        id="faq"
+        aria-labelledby="faq-heading"
+        class="scroll-mt-18 border-y border-hms-line bg-white"
+    >
         <div
             :class="container"
             class="grid gap-8 py-16 md:py-24 lg:grid-cols-[1fr_2fr] lg:gap-16"
         >
             <h2 id="faq-heading" :class="sectionHeading">أسئلة شائعة</h2>
-            <div
-                class="divide-y divide-hospital-border border-y border-hospital-border dark:divide-slate-800 dark:border-slate-800"
-            >
+            <div class="divide-y divide-hms-line border-y border-hms-line">
                 <details
                     v-for="item in questions"
                     :key="item.question"
@@ -66,16 +68,16 @@ const questions = computed(() => [
                 >
                     <summary
                         :class="focusRing"
-                        class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 rounded-md py-4 text-lg font-bold hover:text-hospital-primary md:text-xl dark:hover:text-sky-300 [&::-webkit-details-marker]:hidden"
+                        class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 rounded-md py-4 text-lg font-bold hover:text-hms-blue md:text-xl [&::-webkit-details-marker]:hidden"
                     >
                         {{ item.question }}
                         <ChevronDown
-                            class="size-6 shrink-0 text-hospital-primary transition-transform group-open:rotate-180 motion-reduce:transition-none dark:text-sky-300"
+                            class="size-6 shrink-0 text-hms-blue transition-transform group-open:rotate-180 motion-reduce:transition-none"
                             aria-hidden="true"
                         />
                     </summary>
                     <p
-                        class="max-w-[65ch] pb-6 leading-loose text-pretty text-hospital-text-2 dark:text-slate-300"
+                        class="max-w-[65ch] pb-6 leading-loose text-pretty text-hms-muted"
                     >
                         {{ item.answer }}
                     </p>

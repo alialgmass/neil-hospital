@@ -49,7 +49,7 @@ const groups = computed(() =>
     <section
         id="services"
         aria-labelledby="services-heading"
-        class="scroll-mt-18"
+        class="scroll-mt-18 border-y border-hms-line bg-white"
     >
         <div
             :class="container"
@@ -62,20 +62,18 @@ const groups = computed(() =>
             >
                 <div v-for="group in groups" :key="group.title">
                     <h3
-                        class="border-b-2 border-hospital-accent pb-3 text-xl font-bold text-hospital-primary dark:text-sky-300"
+                        class="border-b-2 border-hms-teal pb-3 text-xl font-bold text-hms-blue"
                     >
                         {{ group.title }}
                     </h3>
-                    <ul
-                        class="divide-y divide-hospital-border dark:divide-slate-800"
-                    >
+                    <ul class="divide-y divide-hms-line">
                         <li
                             v-for="service in group.services"
                             :key="service.value"
                             class="flex items-start gap-5 py-6"
                         >
                             <span
-                                class="flex size-14 shrink-0 items-center justify-center rounded-full bg-hospital-accent-pale text-teal-700 dark:bg-teal-950 dark:text-teal-300"
+                                class="flex size-14 shrink-0 items-center justify-center rounded-full bg-hms-mint text-hms-teal-dark"
                             >
                                 <component
                                     :is="icons[service.value] ?? Eye"
@@ -88,7 +86,7 @@ const groups = computed(() =>
                                     {{ service.label }}
                                 </h4>
                                 <p
-                                    class="leading-relaxed text-pretty text-hospital-text-2 dark:text-slate-300"
+                                    class="leading-relaxed text-pretty text-hms-muted"
                                 >
                                     {{ service.description }}
                                 </p>
