@@ -179,7 +179,7 @@ const contactTilePlain =
                     <Link
                         :href="page.props.auth.user ? dashboard() : login()"
                         :class="[
-                            'inline-flex min-h-11 items-center rounded-lg px-2 text-base text-hospital-text-2 underline-offset-4 hover:text-hospital-primary hover:underline dark:text-slate-300 dark:hover:text-sky-300',
+                            'inline-flex min-h-11 items-center rounded-lg text-base text-hospital-text-2 underline-offset-4 hover:text-hospital-primary hover:underline dark:text-slate-300 dark:hover:text-sky-300',
                             focusRing,
                         ]"
                     >
@@ -300,7 +300,7 @@ const contactTilePlain =
                                 {{ service.label }}
                             </h3>
                             <p
-                                class="leading-relaxed text-hospital-text-2 dark:text-slate-300"
+                                class="leading-relaxed text-balance text-hospital-text-2 dark:text-slate-300"
                             >
                                 {{ service.description }}
                             </p>
@@ -368,6 +368,10 @@ const contactTilePlain =
                                                 v-if="item.ltr"
                                                 dir="ltr"
                                                 class="break-words"
+                                                :class="{
+                                                    'font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300':
+                                                        !item.primary,
+                                                }"
                                                 >{{ item.value }}</bdi
                                             >
                                             <template v-else>{{
