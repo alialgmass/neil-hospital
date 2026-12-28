@@ -14,7 +14,7 @@ import {
     Stethoscope,
     Zap,
 } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 import type { Component } from 'vue';
 import { dashboard, login } from '@/routes';
 
@@ -116,6 +116,25 @@ const contactGroups = computed(() => {
     return [reach, visit].filter((group) => group.length > 0);
 });
 
+/** On phones, keep calling within reach once the hero buttons scroll away. */
+const heroActions = useTemplateRef<HTMLElement>('heroActions');
+const heroActionsPassed = ref(false);
+let heroObserver: IntersectionObserver | null = null;
+
+onMounted(() => {
+    if (!heroActions.value) {
+        return;
+    }
+
+    heroObserver = new IntersectionObserver(([entry]) => {
+        heroActionsPassed.value =
+            !entry.isIntersecting && entry.boundingClientRect.top < 0;
+    });
+    heroObserver.observe(heroActions.value);
+});
+
+onBeforeUnmount(() => heroObserver?.disconnect());
+
 /** Decorative only; a department without an icon here falls back to the eye. */
 const serviceIcons: Record<string, Component> = {
     clinic: Stethoscope,
@@ -137,6 +156,7 @@ const contactTilePrimary =
     'border-hospital-primary bg-hospital-primary text-white transition-colors hover:bg-hospital-primary-dark';
 const contactTilePlain =
     'border-hospital-border bg-hospital-bg [&>svg]:text-hospital-primary dark:border-slate-700 dark:bg-slate-800 dark:[&>svg]:text-sky-300';
+const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border font-bold ${focusRing}`;
 </script>
 
 <template>
@@ -262,6 +282,7 @@ const contactTilePlain =
                         </p>
                         <div
                             v-if="phoneHref || whatsappHref"
+                            ref="heroActions"
                             class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row"
                         >
                             <a
@@ -416,9 +437,33 @@ const contactTilePlain =
         </main>
 
         <footer
-            class="border-t-1 border-hospital-border px-5 py-6 text-center text-base text-hospital-text-2 dark:border-slate-800 dark:text-slate-300"
+            class="border-t-1 border-hospital-border px-5 pt-6 pb-28 text-center text-base text-hospital-text-2 sm:pb-6 dark:border-slate-800 dark:text-slate-300"
         >
             © {{ new Date().getFullYear() }} {{ seo.title }}
         </footer>
+
+        <div
+            v-if="heroActionsPassed"
+            class="fixed inset-x-0 bottom-0 z-10 flex gap-3 border-t-1 border-hospital-border bg-hospital-surface px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden dark:border-slate-700 dark:bg-slate-900"
+        >
+            <a
+                v-if="phoneHref"
+                :href="phoneHref"
+                :class="[callBarButton, contactTones.call]"
+            >
+                <Phone class="size-5" aria-hidden="true" />
+                اتصل بنا
+            </a>
+            <a
+                v-if="whatsappHref"
+                :href="whatsappHref"
+                target="_blank"
+                rel="noopener noreferrer"
+                :class="[callBarButton, contactTones.whatsapp]"
+            >
+                <MessageCircle class="size-5" aria-hidden="true" />
+                واتساب
+            </a>
+        </div>
     </div>
 </template>
