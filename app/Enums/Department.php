@@ -25,6 +25,19 @@ enum Department: string
         };
     }
 
+    /** Plain-language description shown to patients on the public landing page. */
+    public function publicDescription(): string
+    {
+        return match ($this) {
+            self::Clinic => 'الكشف على العين وقياس النظر ومتابعة الحالة مع الطبيب.',
+            self::Labs => 'فحوصات العين التي يطلبها الطبيب للمساعدة في التشخيص والمتابعة.',
+            self::Surgery => 'عمليات العيون التي يحددها الطبيب بعد الكشف والفحوصات.',
+            self::Lasik => 'تصحيح عيوب الإبصار بالليزر بعد التأكد من ملاءمة العين للإجراء.',
+            self::Laser => 'جلسات ليزر لعلاج بعض حالات العين حسب ما يقرره الطبيب.',
+            self::Pentacam => 'تصوير القرنية وقياس سمكها وشكلها، ويُطلب غالبًا قبل تصحيح الإبصار.',
+        };
+    }
+
     /** Departments whose bookings open a case on an operations screen. */
     public function isOperation(): bool
     {

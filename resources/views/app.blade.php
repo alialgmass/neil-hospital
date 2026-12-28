@@ -39,7 +39,12 @@
 
         @vite(['resources/css/app.css', 'resources/js/app.ts', "resources/js/pages/{$page['component']}.vue"])
         <x-inertia::head>
-            <title>{{ config('app.name', 'Laravel') }}</title>
+            <title>{{ $page['props']['seo']['title'] ?? config('app.name', 'Laravel') }}</title>
+            @isset($page['props']['seo'])
+                <meta data-inertia="description" name="description" content="{{ $page['props']['seo']['description'] }}">
+                <meta property="og:title" content="{{ $page['props']['seo']['title'] }}">
+                <meta property="og:description" content="{{ $page['props']['seo']['description'] }}">
+            @endisset
         </x-inertia::head>
     </head>
     <body class="font-sans antialiased">

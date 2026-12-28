@@ -2,14 +2,12 @@
 
 use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AssistantConversationController;
+use App\Http\Controllers\LandingController;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
-use Laravel\Fortify\Features;
 use Modules\Reporting\Controllers\DashboardController;
 
-Route::inertia('/', 'Welcome', [
-    'canRegister' => Features::enabled(Features::registration()),
-])->name('home');
+Route::get('/', LandingController::class)->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class.'@index')->name('dashboard');

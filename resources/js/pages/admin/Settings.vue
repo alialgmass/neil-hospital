@@ -188,6 +188,26 @@ function toggleBookingStatus(status: string): void {
                     <label>الرقم الضريبي</label>
                     <input v-model="form['hospital_tax_no']" type="text" class="s-input" placeholder="الرقم الضريبي" />
                 </div>
+                <div class="fg col-span-2 info-box">
+                    <span>🌐</span>
+                    <span>البيانات التالية تظهر للزوار في الصفحة الرئيسية العامة، واترك الحقل فارغًا لإخفائه.</span>
+                </div>
+                <div class="fg col-span-2">
+                    <label for="hospital_about">نبذة عن المستشفى</label>
+                    <textarea id="hospital_about" v-model="form['hospital_about']" rows="3" class="s-input" />
+                </div>
+                <div class="fg">
+                    <label for="hospital_whatsapp">رقم الواتساب</label>
+                    <input id="hospital_whatsapp" v-model="form['hospital_whatsapp']" type="tel" class="s-input" placeholder="01xxxxxxxxx" />
+                </div>
+                <div class="fg">
+                    <label for="hospital_working_hours">مواعيد العمل</label>
+                    <input id="hospital_working_hours" v-model="form['hospital_working_hours']" type="text" class="s-input" placeholder="السبت إلى الخميس، 9 ص - 9 م" />
+                </div>
+                <div class="fg col-span-2">
+                    <label for="hospital_map_url">رابط الموقع على الخريطة</label>
+                    <input id="hospital_map_url" v-model="form['hospital_map_url']" type="url" class="s-input" dir="ltr" placeholder="https://maps.app.goo.gl/..." />
+                </div>
             </div>
         </div>
 

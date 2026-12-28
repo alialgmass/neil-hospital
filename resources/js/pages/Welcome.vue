@@ -1,145 +1,306 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
+import {
+    Clock,
+    Eye,
+    Mail,
+    MapPin,
+    MessageCircle,
+    Phone,
+} from 'lucide-vue-next';
+import { computed, ref } from 'vue';
 import { dashboard, login } from '@/routes';
 
-defineProps<{
-    canRegister: boolean;
+const props = defineProps<{
+    contact: {
+        about: string | null;
+        phone: string | null;
+        phone_dial: string | null;
+        whatsapp: string | null;
+        email: string | null;
+        address: string | null;
+        map_url: string | null;
+        working_hours: string | null;
+    };
+    services: { value: string; label: string; description: string }[];
+    seo: { title: string; description: string };
 }>();
+
+const page = usePage();
+const specialty = computed(() => page.props.settings.hospital_specialty);
+const logoUrl = computed(() => page.props.settings.hospital_logo_url);
+const logoFailed = ref(false);
+
+const phoneHref = computed(() =>
+    props.contact.phone_dial ? `tel:${props.contact.phone_dial}` : null,
+);
+const whatsappHref = computed(() =>
+    props.contact.whatsapp ? `https://wa.me/${props.contact.whatsapp}` : null,
+);
+const hasContact = computed(() => {
+    const { phone, whatsapp, email, address, map_url, working_hours } =
+        props.contact;
+
+    return [phone, whatsapp, email, address, map_url, working_hours].some(
+        Boolean,
+    );
+});
+
+const focusRing =
+    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hospital-accent';
+const heroButton = `inline-flex min-h-12 items-center gap-2 rounded-lg bg-white px-6 py-3 text-lg font-bold text-hospital-primary-dark transition-colors hover:bg-hospital-primary-pale ${focusRing}`;
+const contactLink = `rounded-sm font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300 ${focusRing}`;
 </script>
 
 <template>
-    <Head title="Welcome">
-        <link rel="preconnect" href="https://rsms.me/" />
-        <link rel="stylesheet" href="https://rsms.me/inter/inter.css" />
+    <Head :title="seo.title">
+        <meta
+            head-key="description"
+            name="description"
+            :content="seo.description"
+        />
     </Head>
+
     <div
-        class="flex min-h-screen flex-col items-center bg-[#FDFDFC] p-6 text-[#1b1b18] lg:justify-center lg:p-8 dark:bg-[#0a0a0a]"
+        class="flex min-h-screen flex-col bg-hospital-bg font-[Cairo,Tajawal,sans-serif] text-lg text-hospital-text dark:bg-slate-950 dark:text-slate-100"
     >
         <header
-            class="mb-6 w-full max-w-[335px] text-sm not-has-[nav]:hidden lg:max-w-4xl"
+            class="border-b border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
         >
-            <nav class="flex items-center justify-end gap-4">
-                <Link
-                    v-if="$page.props.auth.user"
-                    :href="dashboard()"
-                    class="inline-block rounded-sm border border-[#19140035] px-5 py-1.5 text-sm leading-normal text-[#1b1b18] hover:border-[#1915014a] dark:border-[#3E3E3A] dark:text-[#EDEDEC] dark:hover:border-[#62605b]"
-                >
-                    Dashboard
-                </Link>
-                <template v-else>
-                    <Link
-                        :href="login()"
-                        class="inline-block rounded-sm border border-transparent px-5 py-1.5 text-sm leading-normal text-[#1b1b18] hover:border-[#19140035] dark:text-[#EDEDEC] dark:hover:border-[#3E3E3A]"
-                    >
-                        تسجيل الدخول
-                    </Link>
-                </template>
-            </nav>
-        </header>
-        <div
-            class="flex w-full items-center justify-center opacity-100 transition-opacity duration-750 lg:grow starting:opacity-0"
-        >
-            <main
-                class="flex w-full max-w-[335px] flex-col-reverse overflow-hidden rounded-lg lg:max-w-4xl lg:flex-row"
+            <div
+                class="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-3"
             >
-                <div
-                    class="flex-1 rounded-br-lg rounded-bl-lg bg-white p-6 pb-12 text-[13px] leading-[20px] shadow-[inset_0px_0px_0px_1px_rgba(26,26,0,0.16)] lg:rounded-tl-lg lg:rounded-br-none lg:p-20 dark:bg-[#161615] dark:text-[#EDEDEC] dark:shadow-[inset_0px_0px_0px_1px_#fffaed2d]"
-                >
-                    <h1 class="mb-1 font-medium">مستشفى نيل</h1>
-                    <p class="mb-2 text-[#706f6c] dark:text-[#A1A09A]">
-                        نظام إدارة المستشفى المتكامل. <br />نقدم أفضل الخدمات الطبية لكل المرضى.
-                    </p>
-                    <ul class="mb-4 flex flex-col lg:mb-6">
-                        <li
-                            class="relative flex items-center gap-4 py-2 before:absolute before:top-1/2 before:bottom-0 before:left-[0.4rem] before:border-l before:border-[#e3e3e0] dark:before:border-[#3E3E3A]"
-                        >
-                            <span
-                                class="relative bg-white py-1 dark:bg-[#161615]"
-                            >
-                                <span
-                                    class="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#e3e3e0] bg-[#FDFDFC] shadow-[0px_0px_1px_0px_rgba(0,0,0,0.03),0px_1px_2px_0px_rgba(0,0,0,0.06)] dark:border-[#3E3E3A] dark:bg-[#161615]"
-                                >
-                                    <span
-                                        class="h-1.5 w-1.5 rounded-full bg-[#dbdbd7] dark:bg-[#3E3E3A]"
-                                    />
-                                </span>
-                            </span>
-                            <span>رعاية طبية متميزة</span>
-                        </li>
-                        <li
-                            class="relative flex items-center gap-4 py-2 before:absolute before:top-0 before:bottom-1/2 before:left-[0.4rem] before:border-l before:border-[#e3e3e0] dark:before:border-[#3E3E3A]"
-                        >
-                            <span
-                                class="relative bg-white py-1 dark:bg-[#161615]"
-                            >
-                                <span
-                                    class="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#e3e3e0] bg-[#FDFDFC] shadow-[0px_0px_1px_0px_rgba(0,0,0,0.03),0px_1px_2px_0px_rgba(0,0,0,0.06)] dark:border-[#3E3E3A] dark:bg-[#161615]"
-                                >
-                                    <span
-                                        class="h-1.5 w-1.5 rounded-full bg-[#dbdbd7] dark:bg-[#3E3E3A]"
-                                    />
-                                </span>
-                            </span>
-                            <span>أجهزة حديثة ومتطورة</span>
-                        </li>
-                        <li
-                            class="relative flex items-center gap-4 py-2 before:absolute before:top-0 before:bottom-1/2 before:left-[0.4rem] before:border-l before:border-[#e3e3e0] dark:before:border-[#3E3E3A]"
-                        >
-                            <span
-                                class="relative bg-white py-1 dark:bg-[#161615]"
-                            >
-                                <span
-                                    class="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#e3e3e0] bg-[#FDFDFC] shadow-[0px_0px_1px_0px_rgba(0,0,0,0.03),0px_1px_2px_0px_rgba(0,0,0,0.06)] dark:border-[#3E3E3A] dark:bg-[#161615]"
-                                >
-                                    <span
-                                        class="h-1.5 w-1.5 rounded-full bg-[#dbdbd7] dark:bg-[#3E3E3A]"
-                                    />
-                                </span>
-                            </span>
-                            <span>فريق طبي متخصص</span>
-                        </li>
-                    </ul>
-                    <ul v-if="$page.props.auth.user" class="flex gap-3 text-sm leading-normal">
-                        <li>
-                            <Link
-                                :href="dashboard()"
-                                class="inline-block rounded-sm border border-black bg-[#1b1b18] px-5 py-1.5 text-sm leading-normal text-white hover:border-black hover:bg-black dark:border-[#eeeeec] dark:bg-[#eeeeec] dark:text-[#1C1C1A] dark:hover:border-white dark:hover:bg-white"
-                            >
-                                لوحة التحكم
-                            </Link>
-                        </li>
-                    </ul>
+                <div class="flex min-w-0 items-center gap-3">
+                    <img
+                        v-if="logoUrl && !logoFailed"
+                        :src="logoUrl"
+                        alt=""
+                        class="size-11 shrink-0 rounded-md object-contain"
+                        @error="logoFailed = true"
+                    />
+                    <Eye
+                        v-else
+                        aria-hidden="true"
+                        class="size-9 shrink-0 text-hospital-primary dark:text-sky-300"
+                    />
+                    <span class="text-base font-bold sm:text-lg">
+                        {{ seo.title }}
+                    </span>
                 </div>
-<div
-                    class="relative -mb-px aspect-[335/364] w-full shrink-0 overflow-hidden rounded-t-lg bg-gradient-to-br from-blue-50 to-cyan-50 lg:mb-0 lg:-ml-px lg:aspect-auto lg:w-[438px] lg:rounded-t-none lg:rounded-r-lg dark:from-blue-950 dark:to-cyan-950"
+                <nav aria-label="دخول النظام" class="shrink-0">
+                    <Link
+                        :href="page.props.auth.user ? dashboard() : login()"
+                        :class="[
+                            'inline-flex min-h-11 items-center rounded-lg border border-hospital-primary px-4 text-base font-semibold text-hospital-primary transition-colors hover:bg-hospital-primary-pale dark:border-sky-300 dark:text-sky-300 dark:hover:bg-slate-800',
+                            focusRing,
+                        ]"
+                    >
+                        {{
+                            page.props.auth.user
+                                ? 'لوحة التحكم'
+                                : 'تسجيل الدخول'
+                        }}
+                    </Link>
+                </nav>
+            </div>
+        </header>
+
+        <main class="flex-1">
+            <section
+                class="relative overflow-hidden bg-hospital-primary-dark text-white"
+            >
+                <svg
+                    aria-hidden="true"
+                    viewBox="0 0 400 400"
+                    class="pointer-events-none absolute -end-40 top-1/2 size-[36rem] -translate-y-1/2 text-hospital-accent opacity-15 md:-end-16 md:opacity-60"
+                    fill="none"
+                    stroke="currentColor"
                 >
-                    <div class="flex h-full flex-col items-center justify-center p-8">
-                        <svg
-                            class="mb-6 h-24 w-24 text-blue-600 dark:text-blue-400"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                            stroke-width="1.5"
+                    <circle cx="200" cy="200" r="190" stroke-width="1" />
+                    <circle
+                        cx="200"
+                        cy="200"
+                        r="135"
+                        stroke-width="50"
+                        stroke-dasharray="2 9"
+                    />
+                    <circle cx="200" cy="200" r="100" stroke-width="2" />
+                    <circle
+                        cx="200"
+                        cy="200"
+                        r="62"
+                        fill="currentColor"
+                        stroke="none"
+                    />
+                </svg>
+                <div class="relative mx-auto max-w-6xl px-5 py-20 md:py-28">
+                    <div class="flex max-w-2xl flex-col items-start gap-6">
+                        <h1
+                            class="text-4xl leading-tight font-bold text-balance md:text-5xl md:leading-tight"
                         >
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 21v-8.25M15.75 21v-8.25M8.25 21v-8.25M3 9l9-6 9 6m-1.5 12V10.332A48.36 48.36 0 0012 9.75c-2.551 0-5.056.2-7.5.582V21M3 21h18M12 6.75h.008v.008H12V6.75z" />
-                        </svg>
-                        <h2 class="mb-2 text-center text-2xl font-bold text-gray-800 dark:text-gray-100">
-                           Neil Hospital
-                        </h2>
-                        <p class="text-center text-sm text-gray-600 dark:text-gray-400">
-                           مستشفى نيل للخدمات الطبية
+                            {{ seo.title }}
+                        </h1>
+                        <p v-if="specialty" class="text-2xl font-semibold">
+                            {{ specialty }}
                         </p>
-                        <div class="mt-8 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-                            <span class="flex h-2 w-2 items-center justify-center rounded-full bg-green-500"></span>
-                            نعمل على مدار الساعة
-                        </div>
+                        <p
+                            v-if="contact.about"
+                            class="text-lg leading-loose whitespace-pre-line text-white/90"
+                        >
+                            {{ contact.about }}
+                        </p>
+                        <a
+                            v-if="phoneHref"
+                            :href="phoneHref"
+                            :class="heroButton"
+                        >
+                            <Phone class="size-5" aria-hidden="true" />
+                            اتصل بنا
+                        </a>
+                        <a
+                            v-else-if="whatsappHref"
+                            :href="whatsappHref"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            :class="heroButton"
+                        >
+                            <MessageCircle class="size-5" aria-hidden="true" />
+                            راسلنا على واتساب
+                        </a>
                     </div>
-                    <div
-                        class="absolute inset-0 rounded-t-lg shadow-[inset_0px_0px_0px_1px_rgba(26,26,0,0.16)] lg:rounded-t-none lg:rounded-r-lg dark:shadow-[inset_0px_0px_0px_1px_#fffaed2d]"
-                    ></div>
                 </div>
-            </main>
-        </div>
-        <div class="hidden h-14.5 lg:block"></div>
+            </section>
+
+            <section
+                v-if="services.length"
+                aria-labelledby="services-heading"
+                class="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-16"
+            >
+                <h2 id="services-heading" class="text-3xl font-bold">
+                    خدماتنا
+                </h2>
+                <ul class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                    <li
+                        v-for="service in services"
+                        :key="service.value"
+                        class="flex flex-col gap-2 rounded-xl border border-hospital-border bg-hospital-surface p-6 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                        <h3
+                            class="text-xl font-bold text-hospital-primary dark:text-sky-300"
+                        >
+                            {{ service.label }}
+                        </h3>
+                        <p
+                            class="leading-relaxed text-hospital-text-2 dark:text-slate-300"
+                        >
+                            {{ service.description }}
+                        </p>
+                    </li>
+                </ul>
+            </section>
+
+            <section
+                v-if="hasContact"
+                aria-labelledby="contact-heading"
+                class="border-t-1 border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
+            >
+                <div class="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-16">
+                    <h2 id="contact-heading" class="text-3xl font-bold">
+                        تواصل معنا
+                    </h2>
+                    <dl class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+                        <div v-if="contact.phone" class="flex flex-col gap-1">
+                            <dt class="flex items-center gap-2 font-bold">
+                                <Phone class="size-5" aria-hidden="true" />
+                                الهاتف
+                            </dt>
+                            <dd>
+                                <a
+                                    v-if="phoneHref"
+                                    :href="phoneHref"
+                                    :class="contactLink"
+                                >
+                                    <bdi dir="ltr">{{ contact.phone }}</bdi>
+                                </a>
+                                <template v-else>{{ contact.phone }}</template>
+                            </dd>
+                        </div>
+                        <div v-if="whatsappHref" class="flex flex-col gap-1">
+                            <dt class="flex items-center gap-2 font-bold">
+                                <MessageCircle
+                                    class="size-5"
+                                    aria-hidden="true"
+                                />
+                                واتساب
+                            </dt>
+                            <dd>
+                                <a
+                                    :href="whatsappHref"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    :class="contactLink"
+                                >
+                                    ابدأ محادثة على واتساب
+                                </a>
+                            </dd>
+                        </div>
+                        <div v-if="contact.email" class="flex flex-col gap-1">
+                            <dt class="flex items-center gap-2 font-bold">
+                                <Mail class="size-5" aria-hidden="true" />
+                                البريد الإلكتروني
+                            </dt>
+                            <dd class="break-words">
+                                <a
+                                    :href="`mailto:${contact.email}`"
+                                    :class="contactLink"
+                                >
+                                    <bdi dir="ltr">{{ contact.email }}</bdi>
+                                </a>
+                            </dd>
+                        </div>
+                        <div
+                            v-if="contact.address || contact.map_url"
+                            class="flex flex-col gap-1"
+                        >
+                            <dt class="flex items-center gap-2 font-bold">
+                                <MapPin class="size-5" aria-hidden="true" />
+                                العنوان
+                            </dt>
+                            <dd v-if="contact.address">
+                                {{ contact.address }}
+                            </dd>
+                            <dd v-if="contact.map_url">
+                                <a
+                                    :href="contact.map_url"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    :class="contactLink"
+                                >
+                                    افتح الموقع على الخريطة
+                                </a>
+                            </dd>
+                        </div>
+                        <div
+                            v-if="contact.working_hours"
+                            class="flex flex-col gap-1"
+                        >
+                            <dt class="flex items-center gap-2 font-bold">
+                                <Clock class="size-5" aria-hidden="true" />
+                                مواعيد العمل
+                            </dt>
+                            <dd class="whitespace-pre-line">
+                                {{ contact.working_hours }}
+                            </dd>
+                        </div>
+                    </dl>
+                </div>
+            </section>
+        </main>
+
+        <footer
+            class="border-t-1 border-hospital-border px-5 py-6 text-center text-base text-hospital-text-2 dark:border-slate-800 dark:text-slate-300"
+        >
+            © {{ new Date().getFullYear() }} {{ seo.title }}
+        </footer>
     </div>
 </template>
