@@ -7,10 +7,12 @@ import { initializeFlashToast } from '@/lib/flashToast';
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
 
+const publicPages = ['Welcome', 'hms/Landing'];
+
 createInertiaApp({
     title: (title) => {
-        // The public landing page is titled with the hospital name alone.
-        if (title && usePage().component === 'Welcome') {
+        // Public pages carry a complete title of their own.
+        if (title && publicPages.includes(usePage().component)) {
             return title;
         }
 
@@ -18,7 +20,7 @@ createInertiaApp({
     },
     layout: (name) => {
         switch (true) {
-            case name === 'Welcome':
+            case publicPages.includes(name):
                 return null;
             case name.startsWith('auth/'):
                 return AuthLayout;

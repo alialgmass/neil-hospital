@@ -192,6 +192,20 @@
     --color-t2: var(--t2);
     --color-t3: var(--t3);
 
+    /* Public HMS marketing page */
+    --color-hms-blue: #123b5d;
+    --color-hms-blue-deep: #0c2b45;
+    --color-hms-teal: #16a6a1;
+    /* Teal dark enough for text and buttons (5:1 on white) */
+    --color-hms-teal-dark: #0e7a76;
+    --color-hms-bg: #f7fafc;
+    --color-hms-ink: #172b3a;
+    --color-hms-muted: #4d6272;
+    --color-hms-mint: #ddf5ef;
+    --color-hms-line: #d8e3ea;
+    --font-hms: "Plus Jakarta Sans", "IBM Plex Sans Arabic", sans-serif;
+    --font-hms-ar: "IBM Plex Sans Arabic", sans-serif;
+
     /* Hospital font */
     --font-sans: 'Segoe UI', 'Tahoma', 'Arial', sans-serif;
 }

@@ -16,6 +16,14 @@ class LandingPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // A running Vite dev server would otherwise render the page head itself.
+        config(['inertia.ssr.enabled' => false]);
+    }
+
     public function test_guest_sees_the_landing_page(): void
     {
         $this->get(route('home'))
