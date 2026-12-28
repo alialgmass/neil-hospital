@@ -152,10 +152,12 @@ const heroPrimary =
     'border-white bg-white text-hospital-primary-dark hover:border-hospital-primary-pale hover:bg-hospital-primary-pale';
 const heroSecondary = 'border-white/60 text-white hover:bg-white/10';
 const contactTile = `flex h-full min-h-24 items-center gap-4 rounded-xl border p-5 ${focusRing}`;
-const contactTilePrimary =
-    'border-hospital-primary bg-hospital-primary text-white transition-colors hover:bg-hospital-primary-dark';
-const contactTilePlain =
-    'border-hospital-border bg-hospital-bg [&>svg]:text-hospital-primary dark:border-slate-700 dark:bg-slate-800 dark:[&>svg]:text-sky-300';
+const contactTones = {
+    plain: 'border-hospital-border bg-hospital-bg [&>svg]:text-hospital-primary dark:border-slate-700 dark:bg-slate-800 dark:[&>svg]:text-sky-300',
+    call: 'border-hospital-primary bg-hospital-primary text-white transition-colors hover:bg-hospital-primary-dark',
+    whatsapp:
+        'border-teal-700 bg-teal-700 text-white transition-colors hover:bg-teal-800',
+};
 const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border font-bold ${focusRing}`;
 </script>
 
@@ -386,9 +388,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                                     "
                                     :class="[
                                         contactTile,
-                                        item.primary
-                                            ? contactTilePrimary
-                                            : contactTilePlain,
+                                        contactTones[item.tone ?? 'plain'],
                                     ]"
                                 >
                                     <component
@@ -405,7 +405,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                                             class="whitespace-pre-line"
                                             :class="{
                                                 'text-2xl font-bold':
-                                                    item.primary,
+                                                    item.tone === 'call',
                                             }"
                                         >
                                             <bdi
@@ -414,7 +414,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                                                 class="break-words"
                                                 :class="{
                                                     'font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300':
-                                                        !item.primary,
+                                                        !item.tone,
                                                 }"
                                                 >{{ item.value }}</bdi
                                             >
@@ -424,7 +424,11 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                                         </span>
                                         <span
                                             v-if="item.action"
-                                            class="font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300"
+                                            class="font-semibold underline underline-offset-4"
+                                            :class="{
+                                                'text-hospital-primary dark:text-sky-300':
+                                                    !item.tone,
+                                            }"
                                             >{{ item.action }}</span
                                         >
                                     </span>
@@ -437,7 +441,8 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
         </main>
 
         <footer
-            class="border-t-1 border-hospital-border px-5 pt-6 pb-28 text-center text-base text-hospital-text-2 sm:pb-6 dark:border-slate-800 dark:text-slate-300"
+            class="border-t-1 border-hospital-border px-5 pt-6 text-center text-base text-hospital-text-2 dark:border-slate-800 dark:text-slate-300"
+            :class="heroActionsPassed ? 'pb-28 sm:pb-6' : 'pb-6'"
         >
             © {{ new Date().getFullYear() }} {{ seo.title }}
         </footer>
