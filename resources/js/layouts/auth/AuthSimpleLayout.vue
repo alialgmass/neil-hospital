@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import { home } from '@/routes';
 
@@ -7,6 +8,9 @@ defineProps<{
     title?: string;
     description?: string;
 }>();
+
+const page = usePage();
+const logoUrl = computed(() => page.props.settings?.hospital_logo_url);
 </script>
 
 <template>
@@ -20,7 +24,14 @@ defineProps<{
                         :href="home()"
                         class="flex flex-col items-center gap-2 font-medium"
                     >
+                        <img
+                            v-if="logoUrl"
+                            :src="logoUrl"
+                            alt=""
+                            class="mb-1 h-20 w-auto max-w-48 object-contain"
+                        />
                         <div
+                            v-else
                             class="mb-1 flex h-9 w-9 items-center justify-center rounded-md"
                         >
                             <AppLogoIcon

@@ -60,7 +60,7 @@ function closeWithKeyboard(): void {
                     ref="logo"
                     :src="logoUrl"
                     alt=""
-                    class="size-11 shrink-0 rounded-md object-contain"
+                    class="h-12 w-auto max-w-32 shrink-0 object-contain"
                     @error="logoFailed = true"
                 />
                 <Eye
