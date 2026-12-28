@@ -304,7 +304,7 @@ const contactTilePlain =
                     <li
                         v-for="service in services"
                         :key="service.value"
-                        class="flex items-start gap-4 rounded-xl border border-hospital-border bg-hospital-surface p-6 dark:border-slate-800 dark:bg-slate-900"
+                        class="flex items-start gap-4 rounded-xl border border-hospital-border bg-hospital-surface p-6 sm:flex-col dark:border-slate-800 dark:bg-slate-900"
                     >
                         <span
                             class="flex size-14 shrink-0 items-center justify-center rounded-full bg-hospital-accent-pale text-teal-700 dark:bg-teal-950 dark:text-teal-300"
