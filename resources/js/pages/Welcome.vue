@@ -48,7 +48,10 @@ const hasContact = computed(() => {
 
 const focusRing =
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hospital-accent';
-const heroButton = `inline-flex min-h-12 items-center gap-2 rounded-lg bg-white px-6 py-3 text-lg font-bold text-hospital-primary-dark transition-colors hover:bg-hospital-primary-pale ${focusRing}`;
+const heroButton = `inline-flex min-h-14 items-center justify-center gap-2 rounded-lg border-2 px-7 py-3 text-lg font-bold transition-colors ${focusRing}`;
+const heroPrimary =
+    'border-white bg-white text-hospital-primary-dark hover:border-hospital-primary-pale hover:bg-hospital-primary-pale';
+const heroSecondary = 'border-white/60 text-white hover:bg-white/10';
 const contactLink = `rounded-sm font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300 ${focusRing}`;
 </script>
 
@@ -151,24 +154,35 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
                         >
                             {{ contact.about }}
                         </p>
-                        <a
-                            v-if="phoneHref"
-                            :href="phoneHref"
-                            :class="heroButton"
+                        <div
+                            v-if="phoneHref || whatsappHref"
+                            class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row"
                         >
-                            <Phone class="size-5" aria-hidden="true" />
-                            اتصل بنا
-                        </a>
-                        <a
-                            v-else-if="whatsappHref"
-                            :href="whatsappHref"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            :class="heroButton"
-                        >
-                            <MessageCircle class="size-5" aria-hidden="true" />
-                            راسلنا على واتساب
-                        </a>
+                            <a
+                                v-if="phoneHref"
+                                :href="phoneHref"
+                                :class="[heroButton, heroPrimary]"
+                            >
+                                <Phone class="size-5" aria-hidden="true" />
+                                اتصل بنا
+                            </a>
+                            <a
+                                v-if="whatsappHref"
+                                :href="whatsappHref"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                :class="[
+                                    heroButton,
+                                    phoneHref ? heroSecondary : heroPrimary,
+                                ]"
+                            >
+                                <MessageCircle
+                                    class="size-5"
+                                    aria-hidden="true"
+                                />
+                                راسلنا على واتساب
+                            </a>
+                        </div>
                     </div>
                 </div>
             </section>
