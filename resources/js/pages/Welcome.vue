@@ -44,13 +44,75 @@ const phoneHref = computed(() =>
 const whatsappHref = computed(() =>
     props.contact.whatsapp ? `https://wa.me/${props.contact.whatsapp}` : null,
 );
-const hasContact = computed(() => {
-    const { phone, whatsapp, email, address, map_url, working_hours } =
-        props.contact;
 
-    return [phone, whatsapp, email, address, map_url, working_hours].some(
-        Boolean,
-    );
+type ContactItem = {
+    label: string;
+    icon: Component;
+    value?: string | null;
+    href?: string;
+    action?: string;
+    ltr?: boolean;
+    external?: boolean;
+    primary?: boolean;
+};
+
+/** Ways to reach the centre, then what is needed to visit it. */
+const contactGroups = computed(() => {
+    const { phone, email, address, map_url, working_hours } = props.contact;
+    const reach: ContactItem[] = [];
+    const visit: ContactItem[] = [];
+
+    if (phone) {
+        reach.push({
+            label: 'الهاتف',
+            icon: Phone,
+            value: phone,
+            href: phoneHref.value ?? undefined,
+            ltr: phoneHref.value !== null,
+            primary: phoneHref.value !== null,
+        });
+    }
+
+    if (whatsappHref.value) {
+        reach.push({
+            label: 'واتساب',
+            icon: MessageCircle,
+            action: 'ابدأ محادثة على واتساب',
+            href: whatsappHref.value,
+            external: true,
+        });
+    }
+
+    if (email) {
+        reach.push({
+            label: 'البريد الإلكتروني',
+            icon: Mail,
+            value: email,
+            href: `mailto:${email}`,
+            ltr: true,
+        });
+    }
+
+    if (address || map_url) {
+        visit.push({
+            label: 'العنوان',
+            icon: MapPin,
+            value: address,
+            action: map_url ? 'افتح الموقع على الخريطة' : undefined,
+            href: map_url ?? undefined,
+            external: true,
+        });
+    }
+
+    if (working_hours) {
+        visit.push({
+            label: 'مواعيد العمل',
+            icon: Clock,
+            value: working_hours,
+        });
+    }
+
+    return [reach, visit].filter((group) => group.length > 0);
 });
 
 /** Decorative only; a department without an icon here falls back to the eye. */
@@ -69,7 +131,11 @@ const heroButton = `inline-flex min-h-14 items-center justify-center gap-2 round
 const heroPrimary =
     'border-white bg-white text-hospital-primary-dark hover:border-hospital-primary-pale hover:bg-hospital-primary-pale';
 const heroSecondary = 'border-white/60 text-white hover:bg-white/10';
-const contactLink = `rounded-sm font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300 ${focusRing}`;
+const contactTile = `flex h-full min-h-24 items-center gap-4 rounded-xl border p-5 ${focusRing}`;
+const contactTilePrimary =
+    'border-hospital-primary bg-hospital-primary text-white transition-colors hover:bg-hospital-primary-dark';
+const contactTilePlain =
+    'border-hospital-border bg-hospital-bg [&>svg]:text-hospital-primary dark:border-slate-700 dark:bg-slate-800 dark:[&>svg]:text-sky-300';
 </script>
 
 <template>
@@ -244,7 +310,7 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
             </section>
 
             <section
-                v-if="hasContact"
+                v-if="contactGroups.length"
                 aria-labelledby="contact-heading"
                 class="border-t-1 border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
             >
@@ -252,91 +318,72 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
                     <h2 id="contact-heading" class="text-3xl font-bold">
                         تواصل معنا
                     </h2>
-                    <dl class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-                        <div v-if="contact.phone" class="flex flex-col gap-1">
-                            <dt class="flex items-center gap-2 font-bold">
-                                <Phone class="size-5" aria-hidden="true" />
-                                الهاتف
-                            </dt>
-                            <dd>
-                                <a
-                                    v-if="phoneHref"
-                                    :href="phoneHref"
-                                    :class="contactLink"
-                                >
-                                    <bdi dir="ltr">{{ contact.phone }}</bdi>
-                                </a>
-                                <template v-else>{{ contact.phone }}</template>
-                            </dd>
-                        </div>
-                        <div v-if="whatsappHref" class="flex flex-col gap-1">
-                            <dt class="flex items-center gap-2 font-bold">
-                                <MessageCircle
-                                    class="size-5"
-                                    aria-hidden="true"
-                                />
-                                واتساب
-                            </dt>
-                            <dd>
-                                <a
-                                    :href="whatsappHref"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    :class="contactLink"
-                                >
-                                    ابدأ محادثة على واتساب
-                                </a>
-                            </dd>
-                        </div>
-                        <div v-if="contact.email" class="flex flex-col gap-1">
-                            <dt class="flex items-center gap-2 font-bold">
-                                <Mail class="size-5" aria-hidden="true" />
-                                البريد الإلكتروني
-                            </dt>
-                            <dd class="break-words">
-                                <a
-                                    :href="`mailto:${contact.email}`"
-                                    :class="contactLink"
-                                >
-                                    <bdi dir="ltr">{{ contact.email }}</bdi>
-                                </a>
-                            </dd>
-                        </div>
-                        <div
-                            v-if="contact.address || contact.map_url"
-                            class="flex flex-col gap-1"
+                    <div class="flex flex-col gap-4">
+                        <ul
+                            v-for="(group, index) in contactGroups"
+                            :key="index"
+                            class="flex flex-col gap-4 lg:flex-row"
                         >
-                            <dt class="flex items-center gap-2 font-bold">
-                                <MapPin class="size-5" aria-hidden="true" />
-                                العنوان
-                            </dt>
-                            <dd v-if="contact.address">
-                                {{ contact.address }}
-                            </dd>
-                            <dd v-if="contact.map_url">
-                                <a
-                                    :href="contact.map_url"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    :class="contactLink"
+                            <li
+                                v-for="item in group"
+                                :key="item.label"
+                                class="min-w-0 flex-1"
+                            >
+                                <component
+                                    :is="item.href ? 'a' : 'div'"
+                                    :href="item.href"
+                                    :target="
+                                        item.external ? '_blank' : undefined
+                                    "
+                                    :rel="
+                                        item.external
+                                            ? 'noopener noreferrer'
+                                            : undefined
+                                    "
+                                    :class="[
+                                        contactTile,
+                                        item.primary
+                                            ? contactTilePrimary
+                                            : contactTilePlain,
+                                    ]"
                                 >
-                                    افتح الموقع على الخريطة
-                                </a>
-                            </dd>
-                        </div>
-                        <div
-                            v-if="contact.working_hours"
-                            class="flex flex-col gap-1"
-                        >
-                            <dt class="flex items-center gap-2 font-bold">
-                                <Clock class="size-5" aria-hidden="true" />
-                                مواعيد العمل
-                            </dt>
-                            <dd class="whitespace-pre-line">
-                                {{ contact.working_hours }}
-                            </dd>
-                        </div>
-                    </dl>
+                                    <component
+                                        :is="item.icon"
+                                        class="size-7 shrink-0"
+                                        aria-hidden="true"
+                                    />
+                                    <span class="flex min-w-0 flex-col">
+                                        <span class="font-bold">{{
+                                            item.label
+                                        }}</span>
+                                        <span
+                                            v-if="item.value"
+                                            class="whitespace-pre-line"
+                                            :class="{
+                                                'text-2xl font-bold':
+                                                    item.primary,
+                                            }"
+                                        >
+                                            <bdi
+                                                v-if="item.ltr"
+                                                dir="ltr"
+                                                class="break-words"
+                                                >{{ item.value }}</bdi
+                                            >
+                                            <template v-else>{{
+                                                item.value
+                                            }}</template>
+                                        </span>
+                                        <span
+                                            v-if="item.action"
+                                            class="font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300"
+                                            >{{ item.action }}</span
+                                        >
+                                    </span>
+                                </component>
+                            </li>
+                        </ul>
+                    </div>
                 </div>
             </section>
         </main>
