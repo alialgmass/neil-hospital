@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import {
+    Aperture,
+    BriefcaseMedical,
     Clock,
     Eye,
+    Glasses,
     Mail,
     MapPin,
     MessageCircle,
     Phone,
+    ScanEye,
+    Stethoscope,
+    Zap,
 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
+import type { Component } from 'vue';
 import { dashboard, login } from '@/routes';
 
 const props = defineProps<{
@@ -45,6 +52,16 @@ const hasContact = computed(() => {
         Boolean,
     );
 });
+
+/** Decorative only; a department without an icon here falls back to the eye. */
+const serviceIcons: Record<string, Component> = {
+    clinic: Stethoscope,
+    labs: ScanEye,
+    surgery: BriefcaseMedical,
+    lasik: Glasses,
+    laser: Zap,
+    pentacam: Aperture,
+};
 
 const focusRing =
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hospital-accent';
@@ -199,18 +216,29 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
                     <li
                         v-for="service in services"
                         :key="service.value"
-                        class="flex flex-col gap-2 rounded-xl border border-hospital-border bg-hospital-surface p-6 dark:border-slate-800 dark:bg-slate-900"
+                        class="flex items-start gap-4 rounded-xl border border-hospital-border bg-hospital-surface p-6 dark:border-slate-800 dark:bg-slate-900"
                     >
-                        <h3
-                            class="text-xl font-bold text-hospital-primary dark:text-sky-300"
+                        <span
+                            class="flex size-14 shrink-0 items-center justify-center rounded-full bg-hospital-accent-pale text-teal-700 dark:bg-teal-950 dark:text-teal-300"
                         >
-                            {{ service.label }}
-                        </h3>
-                        <p
-                            class="leading-relaxed text-hospital-text-2 dark:text-slate-300"
-                        >
-                            {{ service.description }}
-                        </p>
+                            <component
+                                :is="serviceIcons[service.value] ?? Eye"
+                                class="size-7"
+                                aria-hidden="true"
+                            />
+                        </span>
+                        <div class="flex flex-col gap-1">
+                            <h3
+                                class="text-xl font-bold text-hospital-primary dark:text-sky-300"
+                            >
+                                {{ service.label }}
+                            </h3>
+                            <p
+                                class="leading-relaxed text-hospital-text-2 dark:text-slate-300"
+                            >
+                                {{ service.description }}
+                            </p>
+                        </div>
                     </li>
                 </ul>
             </section>
