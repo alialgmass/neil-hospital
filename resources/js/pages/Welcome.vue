@@ -83,7 +83,9 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
                         aria-hidden="true"
                         class="size-9 shrink-0 text-hospital-primary dark:text-sky-300"
                     />
-                    <span class="text-base font-bold sm:text-lg">
+                    <span
+                        class="text-base leading-snug font-bold text-balance sm:text-lg"
+                    >
                         {{ seo.title }}
                     </span>
                 </div>
@@ -145,7 +147,7 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
                         </p>
                         <p
                             v-if="contact.about"
-                            class="text-lg leading-loose whitespace-pre-line text-white/90"
+                            class="text-lg leading-loose text-balance whitespace-pre-line text-white/90"
                         >
                             {{ contact.about }}
                         </p>
