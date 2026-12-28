@@ -93,7 +93,7 @@ const contactLink = `rounded-sm font-semibold text-hospital-primary underline un
                     <Link
                         :href="page.props.auth.user ? dashboard() : login()"
                         :class="[
-                            'inline-flex min-h-11 items-center rounded-lg border border-hospital-primary px-4 text-base font-semibold text-hospital-primary transition-colors hover:bg-hospital-primary-pale dark:border-sky-300 dark:text-sky-300 dark:hover:bg-slate-800',
+                            'inline-flex min-h-11 items-center rounded-lg px-2 text-base text-hospital-text-2 underline-offset-4 hover:text-hospital-primary hover:underline dark:text-slate-300 dark:hover:text-sky-300',
                             focusRing,
                         ]"
                     >
