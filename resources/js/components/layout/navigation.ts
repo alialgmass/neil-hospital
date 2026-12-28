@@ -1,5 +1,6 @@
 import {
     LayoutDashboard,
+    Inbox,
     CalendarPlus,
     Stethoscope,
     FlaskConical,
@@ -144,6 +145,7 @@ export const navGroups: NavGroup[] = [
             { title: 'استيراد الوحدات', href: '/module-imports', icon: FileUp, permission: 'users.manage' },
             { title: 'المستخدمون', href: '/users', icon: Users, permission: 'users.manage' },
             { title: 'الأدوار والصلاحيات', href: '/roles', icon: Shield, permission: 'users.manage' },
+            { title: 'طلبات العرض', href: '/demo-requests', icon: Inbox, permission: 'settings.manage' },
             { title: 'الإعدادات', href: '/settings', icon: Settings, permission: 'settings.manage' },
         ],
     },

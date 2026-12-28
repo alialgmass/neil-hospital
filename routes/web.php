@@ -2,17 +2,28 @@
 
 use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AssistantConversationController;
+use App\Http\Controllers\DemoRequestController;
+use App\Http\Controllers\HmsLandingController;
+use App\Http\Controllers\LandingController;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
-use Laravel\Fortify\Features;
 use Modules\Reporting\Controllers\DashboardController;
 
-Route::inertia('/', 'Welcome', [
-    'canRegister' => Features::enabled(Features::registration()),
-])->name('home');
+Route::get('/', LandingController::class)->name('home');
+
+Route::prefix('hms')->name('hms.')->group(function () {
+    Route::get('{locale?}', HmsLandingController::class)->whereIn('locale', ['ar', 'en'])->name('show');
+    Route::post('demo-requests', [DemoRequestController::class, 'store'])
+        ->middleware('throttle:5,1')
+        ->name('demo-requests.store');
+});
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class.'@index')->name('dashboard');
+
+    Route::get('demo-requests', [DemoRequestController::class, 'index'])
+        ->middleware('can:settings.manage')
+        ->name('demo-requests.index');
 
     Route::middleware('can:assistant.use')->prefix('assistant')->name('assistant.')->group(function () {
         Route::post('chat', AssistantController::class)
