@@ -1,125 +1,72 @@
 <script setup lang="ts">
-import { Head, Link, usePage } from '@inertiajs/vue3';
-import {
-    Aperture,
-    BriefcaseMedical,
-    Clock,
-    Eye,
-    Glasses,
-    Mail,
-    MapPin,
-    MessageCircle,
-    Phone,
-    ScanEye,
-    Stethoscope,
-    Zap,
-} from 'lucide-vue-next';
+import { Head, usePage } from '@inertiajs/vue3';
+import { MapPin, MessageCircle, Phone } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
-import type { Component } from 'vue';
-import { dashboard, login } from '@/routes';
+import ContactSection from '@/components/landing/ContactSection.vue';
+import FaqSection from '@/components/landing/FaqSection.vue';
+import IrisArt from '@/components/landing/IrisArt.vue';
+import LandingHeader from '@/components/landing/LandingHeader.vue';
+import ServicesSection from '@/components/landing/ServicesSection.vue';
+import type {
+    LandingContact,
+    LandingSection,
+    LandingService,
+} from '@/components/landing/types';
+import {
+    callTone,
+    container,
+    focusRing,
+    phoneLink,
+    whatsappLink,
+    whatsappTone,
+} from '@/components/landing/ui';
+import VisitSection from '@/components/landing/VisitSection.vue';
 
 const props = defineProps<{
-    contact: {
-        about: string | null;
-        phone: string | null;
-        phone_dial: string | null;
-        whatsapp: string | null;
-        email: string | null;
-        address: string | null;
-        map_url: string | null;
-        working_hours: string | null;
-    };
-    services: { value: string; label: string; description: string }[];
+    contact: LandingContact;
+    services: LandingService[];
     seo: { title: string; description: string };
 }>();
 
 const page = usePage();
 const specialty = computed(() => page.props.settings.hospital_specialty);
-const logoUrl = computed(() => page.props.settings.hospital_logo_url);
-const logoFailed = ref(false);
 
-const phoneHref = computed(() =>
-    props.contact.phone_dial ? `tel:${props.contact.phone_dial}` : null,
+const phoneHref = computed(() => phoneLink(props.contact));
+const whatsappHref = computed(() => whatsappLink(props.contact));
+
+const canContact = computed(() =>
+    Boolean(props.contact.phone || whatsappHref.value || props.contact.email),
 );
-const whatsappHref = computed(() =>
-    props.contact.whatsapp ? `https://wa.me/${props.contact.whatsapp}` : null,
+const hasContactSection = computed(() =>
+    Object.entries(props.contact).some(
+        ([key, value]) => key !== 'about' && value,
+    ),
+);
+const hasTests = computed(() =>
+    props.services.some(({ value }) => ['labs', 'pentacam'].includes(value)),
 );
 
-type ContactItem = {
-    label: string;
-    icon: Component;
-    value?: string | null;
-    href?: string;
-    action?: string;
-    ltr?: boolean;
-    external?: boolean;
-    tone?: keyof typeof contactTones;
-};
-
-/** Ways to reach the centre, then what is needed to visit it. */
-const contactGroups = computed(() => {
-    const { phone, email, address, map_url, working_hours } = props.contact;
-    const reach: ContactItem[] = [];
-    const visit: ContactItem[] = [];
-
-    if (phone) {
-        reach.push({
-            label: 'الهاتف',
-            icon: Phone,
-            value: phone,
-            href: phoneHref.value ?? undefined,
-            ltr: phoneHref.value !== null,
-            tone: phoneHref.value !== null ? 'call' : undefined,
-        });
+/** Until staff write an introduction, say which departments are open. */
+const intro = computed(() => {
+    if (props.contact.about) {
+        return props.contact.about;
     }
 
-    if (whatsappHref.value) {
-        reach.push({
-            label: 'واتساب',
-            icon: MessageCircle,
-            action: 'ابدأ محادثة على واتساب',
-            href: whatsappHref.value,
-            external: true,
-            tone: 'whatsapp',
-        });
-    }
+    const labels = props.services.map(({ label }) => label);
 
-    if (email) {
-        reach.push({
-            label: 'البريد الإلكتروني',
-            icon: Mail,
-            value: email,
-            href: `mailto:${email}`,
-            ltr: true,
-        });
-    }
-
-    if (address || map_url) {
-        visit.push({
-            label: 'العنوان',
-            icon: MapPin,
-            value: address,
-            action: map_url ? 'افتح الموقع على الخريطة' : undefined,
-            href: map_url ?? undefined,
-            external: true,
-        });
-    }
-
-    if (working_hours) {
-        visit.push({
-            label: 'مواعيد العمل',
-            icon: Clock,
-            value: working_hours,
-        });
-    }
-
-    // Too few details for two rows: show them side by side instead.
-    if (reach.length + visit.length <= 3) {
-        return [[...reach, ...visit]].filter((group) => group.length > 0);
-    }
-
-    return [reach, visit].filter((group) => group.length > 0);
+    return labels.length
+        ? `أقسام المركز: ${new Intl.ListFormat('ar').format(labels)}.`
+        : null;
 });
+
+const sections = computed<LandingSection[]>(() => [
+    ...(props.services.length ? [{ id: 'services', label: 'خدماتنا' }] : []),
+    { id: 'visit', label: 'زيارتك' },
+    { id: 'faq', label: 'أسئلة شائعة' },
+    ...(hasContactSection.value
+        ? [{ id: 'contact', label: 'تواصل معنا' }]
+        : []),
+]);
 
 /** On phones, keep calling within reach once the hero buttons scroll away. */
 const heroActions = useTemplateRef<HTMLElement>('heroActions');
@@ -140,29 +87,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => heroObserver?.disconnect());
 
-/** Decorative only; a department without an icon here falls back to the eye. */
-const serviceIcons: Record<string, Component> = {
-    clinic: Stethoscope,
-    labs: ScanEye,
-    surgery: BriefcaseMedical,
-    lasik: Glasses,
-    laser: Zap,
-    pentacam: Aperture,
-};
-
-const focusRing =
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hospital-accent';
 const heroButton = `inline-flex min-h-14 items-center justify-center gap-2 rounded-lg border-2 px-7 py-3 text-lg font-bold transition-colors ${focusRing}`;
 const heroPrimary =
     'border-white bg-white text-hospital-primary-dark hover:border-hospital-primary-pale hover:bg-hospital-primary-pale';
 const heroSecondary = 'border-white/60 text-white hover:bg-white/10';
-const contactTile = `flex h-full min-h-24 items-center gap-4 rounded-xl border p-5 ${focusRing}`;
-const contactTones = {
-    plain: 'border-hospital-border bg-hospital-bg [&>svg]:text-hospital-primary dark:border-slate-700 dark:bg-slate-800 dark:[&>svg]:text-sky-300',
-    call: 'border-hospital-primary bg-hospital-primary text-white transition-colors hover:bg-hospital-primary-dark',
-    whatsapp:
-        'border-teal-700 bg-teal-700 text-white transition-colors hover:bg-teal-800',
-};
 const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg border font-bold ${focusRing}`;
 </script>
 
@@ -176,116 +104,42 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
     </Head>
 
     <div
+        id="top"
         class="flex min-h-screen flex-col bg-hospital-bg font-[Cairo,Tajawal,sans-serif] text-lg text-hospital-text dark:bg-slate-950 dark:text-slate-100"
     >
-        <header
-            class="border-b border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
-        >
-            <div
-                class="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-3"
-            >
-                <div class="flex min-w-0 items-center gap-3">
-                    <img
-                        v-if="logoUrl && !logoFailed"
-                        :src="logoUrl"
-                        alt=""
-                        class="size-11 shrink-0 rounded-md object-contain"
-                        @error="logoFailed = true"
-                    />
-                    <Eye
-                        v-else
-                        aria-hidden="true"
-                        class="size-9 shrink-0 text-hospital-primary dark:text-sky-300"
-                    />
-                    <span
-                        class="text-base leading-snug font-bold text-balance sm:text-lg"
-                    >
-                        {{ seo.title }}
-                    </span>
-                </div>
-                <nav aria-label="دخول النظام" class="shrink-0">
-                    <Link
-                        :href="page.props.auth.user ? dashboard() : login()"
-                        :class="[
-                            'inline-flex min-h-11 items-center rounded-lg text-base font-medium text-hospital-text-2 underline underline-offset-4 hover:text-hospital-primary dark:text-slate-100 dark:hover:text-sky-300',
-                            focusRing,
-                        ]"
-                    >
-                        {{
-                            page.props.auth.user
-                                ? 'لوحة التحكم'
-                                : 'تسجيل الدخول'
-                        }}
-                    </Link>
-                </nav>
-            </div>
-        </header>
+        <LandingHeader
+            :name="seo.title"
+            :sections="sections"
+            :phone-href="phoneHref"
+        />
 
         <main class="flex-1">
             <section
                 class="relative overflow-hidden bg-hospital-primary-dark text-white"
             >
-                <svg
-                    aria-hidden="true"
-                    viewBox="0 0 400 400"
-                    class="pointer-events-none absolute -end-40 top-8 size-60 text-hospital-accent min-[380px]:-end-28 md:-end-32 md:size-80 lg:-end-16 lg:top-1/2 lg:size-[36rem] lg:-translate-y-1/2"
-                    fill="none"
-                    stroke="currentColor"
+                <div
+                    :class="container"
+                    class="relative z-1 pt-12 pb-10 md:pt-20 lg:flex lg:min-h-[34rem] lg:items-center lg:py-20"
                 >
-                    <circle
-                        cx="200"
-                        cy="200"
-                        r="190"
-                        stroke-width="2"
-                        opacity="0.5"
-                    />
-                    <circle
-                        cx="200"
-                        cy="200"
-                        r="165"
-                        fill="currentColor"
-                        stroke="none"
-                        opacity="0.2"
-                    />
-                    <circle
-                        cx="200"
-                        cy="200"
-                        r="122"
-                        stroke-width="70"
-                        stroke-dasharray="3 6"
-                        opacity="0.75"
-                    />
-                    <circle
-                        cx="200"
-                        cy="200"
-                        r="78"
-                        class="fill-slate-950"
-                        stroke-width="4"
-                    />
-                    <circle
-                        cx="232"
-                        cy="166"
-                        r="16"
-                        class="fill-white"
-                        stroke="none"
-                        opacity="0.9"
-                    />
-                </svg>
-                <div class="relative mx-auto max-w-6xl px-5 py-20 md:py-28">
-                    <div class="flex max-w-2xl flex-col items-start gap-6">
+                    <div
+                        class="flex max-w-xl flex-col items-start gap-5 md:gap-6"
+                    >
                         <h1
-                            class="text-4xl leading-tight font-bold text-balance md:text-5xl md:leading-tight"
+                            class="text-4xl leading-tight font-bold text-balance md:text-6xl md:leading-tight"
                         >
                             {{ seo.title }}
                         </h1>
-                        <p v-if="specialty" class="text-2xl font-semibold">
+                        <p
+                            v-if="specialty"
+                            class="text-2xl font-semibold md:text-3xl"
+                        >
                             {{ specialty }}
                         </p>
                         <p
-                            v-if="contact.about"
-                            class="text-lg leading-loose text-balance whitespace-pre-line text-white/90"
+                            v-if="intro"
+                            class="leading-loose text-pretty whitespace-pre-line text-white/90 md:text-xl md:leading-loose"
                         >
-                            {{ contact.about }}
+                            {{ intro }}
                         </p>
                         <div
                             v-if="phoneHref || whatsappHref"
@@ -299,6 +153,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                             >
                                 <Phone class="size-5" aria-hidden="true" />
                                 اتصل بنا
+                                <bdi dir="ltr">{{ contact.phone_dial }}</bdi>
                             </a>
                             <a
                                 v-if="whatsappHref"
@@ -317,139 +172,63 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                                 راسلنا على واتساب
                             </a>
                         </div>
-                    </div>
-                </div>
-            </section>
-
-            <section
-                v-if="services.length"
-                aria-labelledby="services-heading"
-                class="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-16"
-            >
-                <h2 id="services-heading" class="text-3xl font-bold">
-                    خدماتنا
-                </h2>
-                <ul class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                    <li
-                        v-for="service in services"
-                        :key="service.value"
-                        class="flex items-start gap-4 rounded-xl border border-hospital-border bg-hospital-surface p-6 sm:flex-col dark:border-slate-800 dark:bg-slate-900"
-                    >
-                        <span
-                            class="flex size-14 shrink-0 items-center justify-center rounded-full bg-hospital-accent-pale text-teal-700 dark:bg-teal-950 dark:text-teal-300"
+                        <p
+                            v-if="contact.address"
+                            class="flex items-start gap-2 text-white/90"
                         >
-                            <component
-                                :is="serviceIcons[service.value] ?? Eye"
-                                class="size-7"
+                            <MapPin
+                                class="mt-1 size-5 shrink-0"
                                 aria-hidden="true"
                             />
-                        </span>
-                        <div class="flex flex-col gap-1">
-                            <h3
-                                class="text-xl font-bold text-hospital-primary dark:text-sky-300"
-                            >
-                                {{ service.label }}
-                            </h3>
-                            <p
-                                class="leading-relaxed text-balance text-hospital-text-2 dark:text-slate-300"
-                            >
-                                {{ service.description }}
-                            </p>
-                        </div>
-                    </li>
-                </ul>
-            </section>
-
-            <section
-                v-if="contactGroups.length"
-                aria-labelledby="contact-heading"
-                class="border-t-1 border-hospital-border bg-hospital-surface dark:border-slate-800 dark:bg-slate-900"
-            >
-                <div class="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-16">
-                    <h2 id="contact-heading" class="text-3xl font-bold">
-                        تواصل معنا
-                    </h2>
-                    <div class="flex flex-col gap-4">
-                        <ul
-                            v-for="(group, index) in contactGroups"
-                            :key="index"
-                            class="grid gap-4 lg:grid-cols-3 lg:[&>li:last-child:nth-child(2)]:col-span-2 lg:[&>li:only-child]:col-span-3"
-                        >
-                            <li
-                                v-for="item in group"
-                                :key="item.label"
-                                class="min-w-0 flex-1"
-                            >
-                                <component
-                                    :is="item.href ? 'a' : 'div'"
-                                    :href="item.href"
-                                    :target="
-                                        item.external ? '_blank' : undefined
-                                    "
-                                    :rel="
-                                        item.external
-                                            ? 'noopener noreferrer'
-                                            : undefined
-                                    "
-                                    :class="[
-                                        contactTile,
-                                        contactTones[item.tone ?? 'plain'],
-                                    ]"
-                                >
-                                    <component
-                                        :is="item.icon"
-                                        class="size-7 shrink-0"
-                                        aria-hidden="true"
-                                    />
-                                    <span class="flex min-w-0 flex-col">
-                                        <span class="font-bold">{{
-                                            item.label
-                                        }}</span>
-                                        <span
-                                            v-if="item.value"
-                                            class="whitespace-pre-line"
-                                            :class="{
-                                                'text-2xl font-bold':
-                                                    item.tone === 'call',
-                                            }"
-                                        >
-                                            <bdi
-                                                v-if="item.ltr"
-                                                dir="ltr"
-                                                class="break-words"
-                                                :class="{
-                                                    'font-semibold text-hospital-primary underline underline-offset-4 dark:text-sky-300':
-                                                        !item.tone,
-                                                }"
-                                                >{{ item.value }}</bdi
-                                            >
-                                            <template v-else>{{
-                                                item.value
-                                            }}</template>
-                                        </span>
-                                        <span
-                                            v-if="item.action"
-                                            class="font-semibold underline underline-offset-4"
-                                            :class="{
-                                                'text-hospital-primary dark:text-sky-300':
-                                                    !item.tone,
-                                            }"
-                                            >{{ item.action }}</span
-                                        >
-                                    </span>
-                                </component>
-                            </li>
-                        </ul>
+                            <span class="whitespace-pre-line">{{
+                                contact.address
+                            }}</span>
+                        </p>
                     </div>
                 </div>
+
+                <!-- Below the text on small screens, beside it on large ones. -->
+                <div
+                    class="h-40 md:h-56 lg:absolute lg:inset-y-0 lg:end-0 lg:h-auto lg:w-1/2"
+                >
+                    <IrisArt
+                        class="mx-auto size-80 md:size-[28rem] lg:absolute lg:-end-20 lg:top-1/2 lg:size-[38rem] lg:-translate-y-1/2"
+                    />
+                </div>
             </section>
+
+            <ServicesSection v-if="services.length" :services="services" />
+            <VisitSection :can-contact="canContact" :has-tests="hasTests" />
+            <FaqSection :services="services" :can-contact="canContact" />
+            <ContactSection
+                v-if="hasContactSection"
+                :contact="contact"
+                :can-contact="canContact"
+            />
         </main>
 
         <footer
-            class="border-t-1 border-hospital-border px-5 pt-6 text-center text-base text-hospital-text-2 dark:border-slate-800 dark:text-slate-300"
-            :class="heroActionsPassed ? 'pb-28 sm:pb-6' : 'pb-6'"
+            class="bg-hospital-primary-dark text-base text-white"
+            :class="heroActionsPassed ? 'pb-24 sm:pb-0' : ''"
         >
-            © {{ new Date().getFullYear() }} {{ seo.title }}
+            <div
+                :class="container"
+                class="flex flex-col gap-6 py-10 md:flex-row md:items-center md:justify-between"
+            >
+                <p>© {{ new Date().getFullYear() }} {{ seo.title }}</p>
+                <nav aria-label="روابط أسفل الصفحة">
+                    <ul class="flex flex-wrap gap-x-6">
+                        <li v-for="section in sections" :key="section.id">
+                            <a
+                                :href="`#${section.id}`"
+                                :class="focusRing"
+                                class="inline-flex min-h-11 items-center rounded-md underline-offset-4 hover:underline"
+                                >{{ section.label }}</a
+                            >
+                        </li>
+                    </ul>
+                </nav>
+            </div>
         </footer>
 
         <div
@@ -459,7 +238,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
             <a
                 v-if="phoneHref"
                 :href="phoneHref"
-                :class="[callBarButton, contactTones.call]"
+                :class="[callBarButton, callTone]"
             >
                 <Phone class="size-5" aria-hidden="true" />
                 اتصل بنا
@@ -469,7 +248,7 @@ const callBarButton = `flex min-h-12 flex-1 items-center justify-center gap-2 ro
                 :href="whatsappHref"
                 target="_blank"
                 rel="noopener noreferrer"
-                :class="[callBarButton, contactTones.whatsapp]"
+                :class="[callBarButton, whatsappTone]"
             >
                 <MessageCircle class="size-5" aria-hidden="true" />
                 واتساب
