@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, router } from '@inertiajs/vue3';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import {
     AlertCircle,
     Edit3,
@@ -115,6 +115,8 @@ function fmt(n: number) {
 
 // Invoice form (shared by add & edit)
 const showAdd = ref(false);
+const page = usePage();
+const firstError = computed(() => Object.values(page.props.errors ?? {})[0]);
 const editingId = ref<string | null>(null);
 const formData = ref({
     invoice_no: props.next_invoice_no,
@@ -643,6 +645,7 @@ const statusConfig: Record<string, { label: string; class: string }> = {
                         <div class="col-span-3">
                             <ItemAutocomplete
                                 v-model="item.item_name"
+                                @update:model-value="item.item_id = ''"
                                 @select="
                                     (matched) => {
                                         item.item_id = matched.id;
@@ -766,6 +769,8 @@ const statusConfig: Record<string, { label: string; class: string }> = {
                     placeholder="ملاحظات اختيارية..."
                 />
             </div>
+
+            <p v-if="firstError" class="text-sm text-d">{{ firstError }}</p>
 
             <div class="flex justify-end gap-2 border-t border-br pt-4">
                 <button class="btn-secondary" @click="showAdd = false">

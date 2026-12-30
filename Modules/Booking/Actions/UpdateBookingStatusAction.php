@@ -6,8 +6,6 @@ use App\Enums\Department;
 use App\Services\ActivityLogService;
 use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
-use Modules\Accounting\Actions\AutoPostInsuranceClaimAction;
-use Modules\Accounting\Actions\ReverseBookingPaymentAction;
 use Modules\Booking\Enums\PayMethod;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
@@ -26,10 +24,9 @@ class UpdateBookingStatusAction
         private readonly BookingRepositoryInterface $bookingRepository,
         private readonly SurgeryService $surgeryService,
         private readonly AutoPostBookingPaymentAction $autoPost,
-        private readonly ReverseBookingPaymentAction $reversal,
+        private readonly ReleaseCancelledBookingAction $releaseCancelledBooking,
         private readonly ActivityLogService $activityLog,
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
-        private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
         private readonly EnsureBookingIsPaidAction $ensureBookingIsPaid,
     ) {}
@@ -63,7 +60,7 @@ class UpdateBookingStatusAction
         }
 
         // 1. Bed Management & Surgery Sync
-        if ($booking->status instanceof CompletedState || $booking->status instanceof CancelledState) {
+        if ($booking->status instanceof CompletedState) {
             $this->surgeryService->updateStatusByBooking($booking->id, (string) $booking->status);
         }
 
@@ -84,9 +81,7 @@ class UpdateBookingStatusAction
         }
 
         if ($booking->status instanceof CancelledState) {
-            $this->reversal->execute($booking);
-            $this->syncDoctorEntitlement->voidFor($booking);
-            $this->autoPostInsuranceClaim->reverseForBooking($booking->id, 'إلغاء الحجز');
+            $this->releaseCancelledBooking->execute($booking);
         }
 
         $this->activityLog->log(

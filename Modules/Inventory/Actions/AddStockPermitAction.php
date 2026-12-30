@@ -13,6 +13,7 @@ use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\StockPermit;
 use Modules\Inventory\Models\Supplier;
 use Modules\Inventory\Services\InventoryService;
+use Modules\Inventory\Services\StockValueService;
 
 class AddStockPermitAction
 {
@@ -23,6 +24,7 @@ class AddStockPermitAction
         private readonly ActivityLogService $activityLogService,
         private readonly RecordStockMovementAction $recordMovement,
         private readonly AutoPostStockReceiptAction $autoPost,
+        private readonly StockValueService $stockValue,
     ) {}
 
     /**
@@ -58,6 +60,7 @@ class AddStockPermitAction
         return DB::transaction(function () use ($data, $items) {
             $lines = $this->costedLines($items);
             $this->ensurePostable(new StockPermit($data), $lines);
+            $before = $this->stockValue->snapshot(array_column($lines, 'item_id'));
 
             $permit = StockPermit::create([
                 ...$data,
@@ -87,6 +90,11 @@ class AddStockPermitAction
             }
 
             $this->autoPost->execute($permit->load('items'));
+            $this->stockValue->postDifference(
+                $before,
+                collect($lines)->groupBy('item_id')->map(fn ($group): float => $group->sum(fn (array $line): float => round($line['qty'] * $line['unit_cost'], 2)))->all(),
+                $permit->permit_no,
+            );
 
             if ($permit->source === StockPermitSource::Supplier) {
                 Supplier::whereKey($permit->supplier_id)->increment('balance', collect($lines)->sum(fn (array $line): float => round($line['qty'] * $line['unit_cost'], 2)));

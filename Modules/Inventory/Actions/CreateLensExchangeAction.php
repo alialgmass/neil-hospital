@@ -12,6 +12,7 @@ use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\InventoryProduct;
 use Modules\Inventory\Models\LensExchange;
 use Modules\Inventory\Models\Supplier;
+use Modules\Inventory\Services\StockValueService;
 use Modules\Inventory\Support\DocumentNumber;
 
 /**
@@ -25,6 +26,7 @@ class CreateLensExchangeAction
         private readonly ResolveStockLineAction $resolveStockLine,
         private readonly RecordStockMovementAction $recordMovement,
         private readonly AutoPostLensExchangeAction $autoPost,
+        private readonly StockValueService $stockValue,
         private readonly ActivityLogService $activityLogService,
     ) {}
 
@@ -77,11 +79,14 @@ class CreateLensExchangeAction
                 $cost = (float) $line['unit_cost'];
                 $item = $this->resolveStockLine->execute($products[$line['product_id']], [...$line, 'unit_cost' => $cost]);
 
+                $before = $this->stockValue->snapshot([$item->id]);
                 $item->increment('quantity', $qty);
 
                 if ((float) $item->unit_cost <= 0) {
                     $item->update(['unit_cost' => $cost]);
                 }
+
+                $this->stockValue->postDifference($before, [$item->id => round($qty * $cost, 2)], $exchange->exchange_no);
 
                 $this->addLine($exchange, $item, ExchangeDirection::In, $qty, $cost);
                 $this->recordMovement->execute($item, StockMovementType::ExchangeIn, $qty, $cost, $exchange, $exchange->exchange_no, [

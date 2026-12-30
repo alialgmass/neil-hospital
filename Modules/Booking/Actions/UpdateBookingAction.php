@@ -10,6 +10,7 @@ use Modules\Booking\DTOs\BookingData;
 use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingService;
+use Modules\Booking\States\CancelledState;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Insurance\Models\InsuranceClaim;
 use Modules\Insurance\Services\InsuranceCoverageService;
@@ -27,6 +28,7 @@ class UpdateBookingAction
         private readonly ResyncBookingAccountingAction $resyncBookingAccounting,
         private readonly ReleaseInsuranceClaimAction $releaseInsuranceClaim,
         private readonly InsuranceCoverageService $insuranceCoverage,
+        private readonly ReleaseCancelledBookingAction $releaseCancelledBooking,
     ) {}
 
     public function execute(string $id, BookingData $data): Booking
@@ -64,6 +66,11 @@ class UpdateBookingAction
                 isFirstCollection: $old->pay_status === PayStatus::Unpaid && (float) $booking->paid_amount > 0,
                 previous: $old,
             );
+        }
+
+        // The edit form offers "ملغي" too: same effect as the status menu.
+        if ($booking->status instanceof CancelledState && ! $old->status instanceof CancelledState) {
+            $this->releaseCancelledBooking->execute($booking);
         }
 
         $this->activityLog->log(

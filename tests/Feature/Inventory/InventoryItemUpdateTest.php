@@ -3,6 +3,7 @@
 namespace Tests\Feature\Inventory;
 
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Inventory\Models\InventoryItem;
 use Spatie\Permission\Models\Permission;
@@ -18,6 +19,8 @@ class InventoryItemUpdateTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->seed(AccountsSeeder::class);
 
         $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         $permission = Permission::firstOrCreate(['name' => 'inventory.write', 'guard_name' => 'web']);

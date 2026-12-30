@@ -5,17 +5,24 @@ namespace Tests\Feature\Inventory;
 use App\Models\User;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Illuminate\Validation\ValidationException;
 use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\GuideConformanceService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
+use Modules\Admin\Imports\PurchasesImport;
 use Modules\Inventory\Actions\ReceivePurchaseInvoiceAction;
 use Modules\Inventory\Enums\StockPermitSource;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\ItemSalesInvoice;
+use Modules\Inventory\Models\PurchaseInvoice;
 use Modules\Inventory\Models\StockPermit;
 use Modules\Inventory\Models\Supplier;
+use Modules\Inventory\Models\SupplyBundle;
+use Modules\Surgery\Actions\ProcessBundleSupplyAction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -34,7 +41,7 @@ class StockPostingTest extends TestCase
 
         $role = Role::firstOrCreate(['name' => 'store_keeper', 'guard_name' => 'web']);
 
-        foreach (['inventory.view', 'inventory.write', 'stock_permits.write', 'item_sales.create'] as $permission) {
+        foreach (['inventory.view', 'inventory.write', 'stock_permits.write', 'item_sales.create', 'purchases.create', 'purchases.edit', 'purchases.delete'] as $permission) {
             $role->givePermissionTo(Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']));
         }
 
@@ -180,5 +187,181 @@ class StockPostingTest extends TestCase
         $this->assertSame(-300.0, $this->balance($this->accountId('1010')));
         $this->assertSame(1000.0, $this->balance($this->accountId('1051')));
         $this->assertSame(-700.0, $this->balance(app(SubledgerAccountResolver::class)->forSupplier($supplier->id)));
+    }
+
+    private function assertStockMatchesLedger(): void
+    {
+        $this->assertEquals(0.0, app(GuideConformanceService::class)->stockValueReconciliation()['difference']);
+    }
+
+    public function test_a_credit_purchase_without_a_supplier_never_reaches_the_stock(): void
+    {
+        $item = $this->item();
+        $lines = [['item_id' => $item->id, 'item_name' => $item->name, 'qty' => 7, 'unit_cost' => 10]];
+
+        $this->post('/purchases', ['invoice_date' => today()->toDateString(), 'items' => $lines])->assertSessionHasErrors('supplier_id');
+
+        $this->assertEquals(0, $item->fresh()->quantity);
+        $this->assertSame(0, PurchaseInvoice::count());
+    }
+
+    public function test_the_checks_run_before_the_purchase_is_written(): void
+    {
+        $item = $this->item();
+
+        // Not wrapped in the caller's transaction: nothing may rely on a rollback (MyISAM).
+        PurchaseInvoice::creating(fn () => $this->fail('The invoice was written before it was checked.'));
+
+        $this->expectException(ValidationException::class);
+
+        app(ReceivePurchaseInvoiceAction::class)->execute(
+            ['invoice_no' => 'PI-1', 'invoice_date' => today()->toDateString()],
+            [['item_id' => $item->id, 'item_name' => $item->name, 'qty' => 7, 'unit_cost' => 10]],
+        );
+    }
+
+    public function test_a_purchase_at_a_new_price_revalues_the_stock_already_held(): void
+    {
+        $item = $this->item();
+        $this->post('/stock-permits/add', ['source' => 'opening_balance', 'items' => [['item_id' => $item->id, 'qty' => 10, 'unit_cost' => 10]]]);
+
+        $this->post('/purchases', [
+            'invoice_date' => today()->toDateString(), 'paid_amount' => 160,
+            'items' => [['item_id' => $item->id, 'item_name' => $item->name, 'qty' => 10, 'unit_cost' => 16]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(320.0, $this->balance($this->accountId('1051')));
+        $this->assertSame(-60.0, $this->balance($this->accountId('5010')));
+        $this->assertStockMatchesLedger();
+    }
+
+    public function test_a_discounted_purchase_costs_the_stock_net_and_can_be_edited_and_deleted(): void
+    {
+        $item = $this->item();
+        $payload = fn (float $qty, float $discount): array => [
+            'invoice_date' => today()->toDateString(), 'paid_amount' => $qty * 10 - $discount, 'discount' => $discount,
+            'items' => [['item_id' => $item->id, 'item_name' => $item->name, 'qty' => $qty, 'unit_cost' => 10]],
+        ];
+
+        $this->post('/purchases', $payload(10, 20))->assertSessionHasNoErrors();
+        $this->assertEquals(8.0, (float) $item->fresh()->unit_cost);
+        $this->assertStockMatchesLedger();
+
+        $invoice = PurchaseInvoice::sole();
+        $this->put("/purchases/{$invoice->id}", $payload(6, 0))->assertSessionHasNoErrors();
+        $this->assertSame(60.0, $this->balance($this->accountId('1051')));
+        $this->assertStockMatchesLedger();
+
+        $this->delete("/purchases/{$invoice->id}")->assertSessionHasNoErrors();
+        $this->assertSame(0.0, $this->balance($this->accountId('1051')));
+        $this->assertStockMatchesLedger();
+    }
+
+    public function test_an_edited_cost_is_posted_and_a_first_cost_is_opening_balance(): void
+    {
+        $held = $this->item(quantity: 4, unitCost: 0);
+
+        $this->put("/inventory/{$held->id}", ['name' => $held->name, 'unit_cost' => 25])->assertSessionHasNoErrors();
+        $this->assertSame(-100.0, $this->balance($this->accountId('3020')));
+        $this->assertStockMatchesLedger();
+
+        $this->put("/inventory/{$held->id}", ['name' => $held->name, 'unit_cost' => 20])->assertSessionHasNoErrors();
+        $this->assertSame(20.0, $this->balance($this->accountId('5010')));
+        $this->assertStockMatchesLedger();
+    }
+
+    public function test_imported_purchases_are_posted_and_unpostable_rows_skipped(): void
+    {
+        $item = $this->item();
+        $supplier = Supplier::create(['name' => 'مورد', 'is_active' => true]);
+        $row = fn (string $no, ?string $supplierName): Collection => collect([
+            'رقم الفاتورة' => $no, 'المورد' => $supplierName, 'اسم الصنف' => $item->name, 'الكمية' => 6, 'سعر الوحدة' => 10,
+        ]);
+
+        $import = app(PurchasesImport::class);
+        $import->collection(collect([$row('X-1', $supplier->name), $row('X-2', null)]));
+
+        $this->assertSame([1, 1], [$import->created, $import->skipped]);
+        $this->assertEquals(6, $item->fresh()->quantity);
+        $this->assertSame(-60.0, $this->balance(app(SubledgerAccountResolver::class)->forSupplier($supplier->id)));
+        $this->assertStockMatchesLedger();
+    }
+
+    /** @param array<int, array<string, mixed>> $lines */
+    private function purchase(array $lines): TestResponse
+    {
+        $total = collect($lines)->sum(fn (array $line): float => $line['qty'] * $line['unit_cost']);
+
+        return $this->post('/purchases', ['invoice_date' => today()->toDateString(), 'paid_amount' => $total, 'items' => $lines]);
+    }
+
+    public function test_a_typed_item_name_reaches_the_stock_of_the_item_with_that_name(): void
+    {
+        $item = $this->item();
+
+        $this->purchase([['item_name' => ' شاش ', 'qty' => 5, 'unit_cost' => 10]])->assertSessionHasNoErrors();
+
+        $this->assertEquals(5, $item->fresh()->quantity);
+        $this->assertSame($item->id, PurchaseInvoice::sole()->items()->sole()->item_id);
+        $this->assertStockMatchesLedger();
+    }
+
+    public function test_a_new_item_name_is_added_to_the_store_once(): void
+    {
+        $line = ['item_name' => 'خيط جديد', 'qty' => 3, 'unit_cost' => 20];
+
+        $this->purchase([$line, $line])->assertSessionHasNoErrors();
+
+        $item = InventoryItem::where('name', 'خيط جديد')->sole();
+        $this->assertEquals(6, $item->quantity);
+        $this->assertEquals(20, $item->unit_cost);
+        $this->assertStockMatchesLedger();
+    }
+
+    public function test_a_typed_name_shared_by_several_items_must_be_picked(): void
+    {
+        $this->item();
+        $this->item();
+
+        $this->purchase([
+            ['item_name' => 'صنف تاني', 'qty' => 1, 'unit_cost' => 10],
+            ['item_name' => 'شاش', 'qty' => 5, 'unit_cost' => 10],
+        ])->assertSessionHasErrors('items');
+
+        $this->assertSame(0, PurchaseInvoice::count());
+        $this->assertSame(2, InventoryItem::count());
+    }
+
+    public function test_editing_an_old_invoice_brings_its_typed_line_into_stock(): void
+    {
+        $this->purchase([['item_name' => 'قطن', 'qty' => 5, 'unit_cost' => 10]]);
+
+        // As saved before typed names were matched: posted, but never in stock.
+        $invoice = PurchaseInvoice::sole();
+        $invoice->items()->update(['item_id' => null]);
+        InventoryItem::query()->delete();
+
+        $this->put("/purchases/{$invoice->id}", [
+            'invoice_date' => today()->toDateString(), 'paid_amount' => 40,
+            'items' => [['item_name' => 'قطن', 'qty' => 4, 'unit_cost' => 10]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertEquals(4, InventoryItem::where('name', 'قطن')->sole()->quantity);
+        $this->assertStockMatchesLedger();
+    }
+
+    public function test_a_bundle_is_consumed_at_the_items_own_cost(): void
+    {
+        $this->post('/inventory', ['name' => 'قفازات', 'quantity' => 10, 'unit_cost' => 15])->assertSessionHasNoErrors();
+        $item = InventoryItem::sole();
+        $bundle = SupplyBundle::create(['name' => 'بند', 'price' => 500, 'is_active' => true]);
+        $bundle->items()->create(['inventory_item_id' => $item->id, 'item_name' => 'قفازات', 'qty' => 2, 'unit_cost' => 9]);
+
+        $line = app(ProcessBundleSupplyAction::class)->process($bundle->id, 1);
+
+        $this->assertSame(500.0, $line['total']);
+        $this->assertSame(30.0, $this->balance($this->accountId('5010')));
+        $this->assertEquals(15.0, (float) StockPermit::sole()->items()->sole()->unit_cost);
+        $this->assertStockMatchesLedger();
     }
 }

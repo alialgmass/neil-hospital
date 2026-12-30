@@ -39,16 +39,11 @@ class AutoPostPurchaseInvoiceAction
         }
 
         $inventoryId = $this->accountResolver->id(AccountCode::INVENTORY);
-
-        // An explicit pay method (store invoices) wins; otherwise fully paid → cash, any remaining → supplier.
-        $payMethod = $invoice->pay_method
-            ?? ((float) $invoice->paid_amount >= $total ? PurchasePayMethod::Cash : PurchasePayMethod::Credit);
+        $payMethod = $this->payMethod($invoice);
         $isCash = $payMethod !== PurchasePayMethod::Credit;
 
-        if (! $isCash && ! $invoice->supplier_id) {
-            throw ValidationException::withMessages([
-                'supplier_id' => 'فاتورة الشراء الآجلة لازم يكون ليها مورد — المستحق بيتسجل على حساب المورد التفصيلي.',
-            ]);
+        if (! $isCash) {
+            $this->ensureSupplier($invoice->supplier_id);
         }
 
         $paid = round(min(max(0.0, (float) $invoice->paid_amount), $total), 2);
@@ -92,6 +87,54 @@ class AutoPostPurchaseInvoiceAction
                 'credit_account_id' => $creditId,
                 'amount' => $amount,
                 'idempotency_key' => "purchase_invoice:{$invoice->id}{$keySuffix}",
+            ]);
+        }
+    }
+
+    /**
+     * The stock tables don't roll back: everything the entry needs is checked
+     * on the unsaved invoice, before any quantity moves.
+     *
+     * @throws ValidationException
+     */
+    public function ensurePostable(PurchaseInvoice $invoice): void
+    {
+        if ((float) $invoice->total <= 0) {
+            return;
+        }
+
+        $payMethod = $this->payMethod($invoice);
+        $accountIds = [$this->accountResolver->id(AccountCode::INVENTORY)];
+
+        if ($payMethod === PurchasePayMethod::Credit) {
+            $this->ensureSupplier($invoice->supplier_id);
+            $accountIds[] = $this->subledgers->forSupplier($invoice->supplier_id);
+        }
+
+        if ($payMethod === PurchasePayMethod::Bank) {
+            $accountIds[] = $this->accountResolver->id(AccountCode::BANK);
+        } elseif ($payMethod === PurchasePayMethod::Cash || (float) $invoice->paid_amount > 0) {
+            $accountIds[] = $this->accountResolver->id(AccountCode::CASH);
+        }
+
+        foreach ($accountIds as $accountId) {
+            $this->accountResolver->mustBePostableAndActive($accountId);
+        }
+    }
+
+    /** An explicit pay method (store invoices) wins; otherwise fully paid → cash, any remaining → supplier. */
+    private function payMethod(PurchaseInvoice $invoice): PurchasePayMethod
+    {
+        return $invoice->pay_method
+            ?? ((float) $invoice->paid_amount >= (float) $invoice->total ? PurchasePayMethod::Cash : PurchasePayMethod::Credit);
+    }
+
+    /** @throws ValidationException */
+    private function ensureSupplier(?string $supplierId): void
+    {
+        if (! $supplierId) {
+            throw ValidationException::withMessages([
+                'supplier_id' => 'فاتورة الشراء الآجلة لازم يكون ليها مورد — المستحق بيتسجل على حساب المورد التفصيلي.',
             ]);
         }
     }

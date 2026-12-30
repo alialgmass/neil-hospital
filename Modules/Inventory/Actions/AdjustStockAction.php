@@ -33,6 +33,10 @@ class AdjustStockAction
                 throw ValidationException::withMessages(['qty' => "الرصيد مش كفاية (المتاح {$item->quantity})."]);
             }
 
+            if ($type->isInbound() && (float) $item->unit_cost <= 0) {
+                throw ValidationException::withMessages(['qty' => "الصنف «{$item->name}» بدون تكلفة — سجّل سعر الشراء من «تعديل» الأول."]);
+            }
+
             $type->isInbound() ? $item->increment('quantity', $qty) : $item->decrement('quantity', $qty);
 
             $movement = $this->recordMovement->execute($item, $type, $qty, (float) $item->unit_cost, $item, null, [

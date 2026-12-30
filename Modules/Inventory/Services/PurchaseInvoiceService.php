@@ -10,6 +10,7 @@ use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\JournalService;
 use Modules\Inventory\Actions\RecordStockMovementAction;
+use Modules\Inventory\Actions\ResolvePurchaseLinesAction;
 use Modules\Inventory\Enums\InvoiceStatus;
 use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryItem;
@@ -22,6 +23,8 @@ class PurchaseInvoiceService
         private readonly AutoPostPurchaseInvoiceAction $autoPost,
         private readonly JournalService $journalService,
         private readonly RecordStockMovementAction $recordMovement,
+        private readonly StockValueService $stockValue,
+        private readonly ResolvePurchaseLinesAction $resolveLines,
     ) {}
 
     /** Next sequential "PI-0001" style invoice number. */
@@ -70,6 +73,10 @@ class PurchaseInvoiceService
                 $status = InvoiceStatus::Unpaid;
             }
 
+            $this->autoPost->ensurePostable(new PurchaseInvoice([...$data, 'total' => $total, 'paid_amount' => $paidAmount]));
+            $items = $this->resolveLines->execute($items, $data['supplier_id'] ?? null);
+            $before = $this->stockValue->snapshot(array_column($items, 'item_id'));
+
             $invoice = PurchaseInvoice::create([
                 ...$data,
                 'subtotal' => $subtotal,
@@ -100,9 +107,11 @@ class PurchaseInvoiceService
                 // purchase/sell price. Historical invoice lines above already
                 // keep their own snapshot and are unaffected by this.
                 if (! empty($item['item_id'])) {
-                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item, $invoice);
+                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item, $invoice, $this->netFactor($subtotal, $total));
                 }
             }
+
+            $this->stockValue->postDifference($before, $this->netCostByItem($items, $subtotal, $total), $invoice->invoice_no);
 
             // Update supplier balance
             if ($invoice->supplier_id) {
@@ -133,9 +142,8 @@ class PurchaseInvoiceService
             /** @var PurchaseInvoice $invoice */
             $invoice = PurchaseInvoice::with('items')->lockForUpdate()->findOrFail($id);
             $oldRemaining = (float) $invoice->remaining;
-
-            $this->reverseItemQuantities($invoice);
-            $invoice->items()->delete();
+            $oldLines = $invoice->items->toArray();
+            $oldCosts = $this->netCostByItem($oldLines, (float) $invoice->subtotal, (float) $invoice->total);
 
             $subtotal = collect($items)->sum(fn ($i) => $i['qty'] * $i['unit_cost']);
             $discount = (float) ($data['discount'] ?? 0);
@@ -149,6 +157,17 @@ class PurchaseInvoiceService
             } elseif ($paidAmount <= 0) {
                 $status = InvoiceStatus::Unpaid;
             }
+
+            $this->autoPost->ensurePostable((clone $invoice)->fill([
+                'supplier_id' => array_key_exists('supplier_id', $data) ? $data['supplier_id'] : $invoice->supplier_id,
+                'total' => $total,
+                'paid_amount' => $paidAmount,
+            ]));
+            $items = $this->resolveLines->execute($items, $data['supplier_id'] ?? $invoice->supplier_id);
+            $before = $this->stockValue->snapshot([...array_column($oldLines, 'item_id'), ...array_column($items, 'item_id')]);
+
+            $this->reverseItemQuantities($invoice);
+            $invoice->items()->delete();
 
             $invoice->update([
                 'invoice_no' => $data['invoice_no'] ?? $invoice->invoice_no,
@@ -180,7 +199,7 @@ class PurchaseInvoiceService
                 ]);
 
                 if (! empty($item['item_id'])) {
-                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item, $invoice);
+                    $this->applyItemQuantityAndPrices($item['item_id'], (float) $item['qty'], $item, $invoice, $this->netFactor($subtotal, $total));
                 }
             }
 
@@ -189,6 +208,13 @@ class PurchaseInvoiceService
             }
 
             $this->reverseAndRepostAccounting($invoice->fresh());
+
+            $newCosts = $this->netCostByItem($items, $subtotal, $total);
+            $this->stockValue->postDifference(
+                $before,
+                collect($before)->map(fn (array $line, string $itemId): float => ($newCosts[$itemId] ?? 0) - ($oldCosts[$itemId] ?? 0))->all(),
+                $invoice->invoice_no,
+            );
 
             return $invoice->fresh()->load(['items.inventoryItem', 'supplier']);
         });
@@ -207,6 +233,8 @@ class PurchaseInvoiceService
         DB::transaction(function () use ($id) {
             /** @var PurchaseInvoice $invoice */
             $invoice = PurchaseInvoice::with('items')->lockForUpdate()->findOrFail($id);
+            $costs = $this->netCostByItem($invoice->items->toArray(), (float) $invoice->subtotal, (float) $invoice->total);
+            $before = $this->stockValue->snapshot(array_keys($costs));
 
             $this->reverseItemQuantities($invoice);
 
@@ -215,6 +243,7 @@ class PurchaseInvoiceService
             }
 
             $this->reverseJournalEntry($invoice);
+            $this->stockValue->postDifference($before, array_map(fn (float $cost): float => -$cost, $costs), $invoice->invoice_no);
 
             $invoice->items()->delete();
             $invoice->delete();
@@ -265,16 +294,17 @@ class PurchaseInvoiceService
      * future lookups of the item (e.g. future surgery supply recording or
      * future purchase invoices) — it never rewrites this or any other
      * already-saved purchase_invoice_items row, and never touches supply
-     * consumption already recorded against past operations.
+     * consumption already recorded against past operations. The invoice
+     * discount lowers what the stock actually cost, so it is spread onto it.
      */
-    private function applyItemQuantityAndPrices(string $itemId, float $qty, array $item, PurchaseInvoice $invoice): void
+    private function applyItemQuantityAndPrices(string $itemId, float $qty, array $item, PurchaseInvoice $invoice, float $netFactor): void
     {
         InventoryItem::whereKey($itemId)->increment('quantity', $qty);
 
         $priceUpdates = [];
 
         if (array_key_exists('unit_cost', $item) && $item['unit_cost'] !== null) {
-            $priceUpdates['unit_cost'] = $item['unit_cost'];
+            $priceUpdates['unit_cost'] = round((float) $item['unit_cost'] * $netFactor, 2);
         }
 
         if (array_key_exists('sell_price', $item) && $item['sell_price'] !== null) {
@@ -334,5 +364,28 @@ class PurchaseInvoiceService
             // by JournalService::record()'s idempotency lookup finding this row.
             $entry->update(['idempotency_key' => null]);
         }
+    }
+
+    /** The part of each line's cost left after the invoice discount. */
+    private function netFactor(float $subtotal, float $total): float
+    {
+        return $subtotal > 0 ? max(0.0, $total) / $subtotal : 1.0;
+    }
+
+    /**
+     * What the invoice posts to the inventory account for each stock item.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<string, float>
+     */
+    private function netCostByItem(array $items, float $subtotal, float $total): array
+    {
+        $factor = $this->netFactor($subtotal, $total);
+
+        return collect($items)
+            ->filter(fn (array $item): bool => ! empty($item['item_id']))
+            ->groupBy('item_id')
+            ->map(fn ($lines): float => round($lines->sum(fn (array $line): float => (float) $line['qty'] * (float) $line['unit_cost']) * $factor, 2))
+            ->all();
     }
 }

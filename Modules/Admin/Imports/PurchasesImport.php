@@ -3,12 +3,13 @@
 namespace Modules\Admin\Imports;
 
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
+use Modules\Inventory\Actions\ReceivePurchaseInvoiceAction;
 use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\PurchaseInvoice;
 use Modules\Inventory\Models\Supplier;
-use Modules\Inventory\Services\PurchaseInvoiceService;
 
 class PurchasesImport implements ToCollection, WithHeadingRow
 {
@@ -19,7 +20,7 @@ class PurchasesImport implements ToCollection, WithHeadingRow
     public int $skipped = 0;
 
     public function __construct(
-        private readonly PurchaseInvoiceService $purchaseService,
+        private readonly ReceivePurchaseInvoiceAction $receivePurchaseInvoice,
     ) {}
 
     public function collection(Collection $rows): void
@@ -71,8 +72,13 @@ class PurchasesImport implements ToCollection, WithHeadingRow
                 $item['item_id'] = $inventoryItem->id;
             }
 
-            $this->purchaseService->create($data, [$item]);
-            $this->created++;
+            // A row that can't be posted (e.g. on credit without a supplier) never reaches the stock.
+            try {
+                $this->receivePurchaseInvoice->execute($data, [$item]);
+                $this->created++;
+            } catch (ValidationException) {
+                $this->skipped++;
+            }
         }
     }
 }

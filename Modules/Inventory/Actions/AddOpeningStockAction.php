@@ -9,6 +9,7 @@ use Modules\Admin\Services\ActivityLogService;
 use Modules\Inventory\Enums\StockMovementType;
 use Modules\Inventory\Models\InventoryProduct;
 use Modules\Inventory\Models\StockMovement;
+use Modules\Inventory\Services\StockValueService;
 
 /**
  * Opening stock (رصيد افتتاحي) for one catalog product: one or more stock
@@ -21,6 +22,7 @@ class AddOpeningStockAction
         private readonly RecordStockMovementAction $recordMovement,
         private readonly AutoPostStockAdjustmentAction $autoPost,
         private readonly ActivityLogService $activityLogService,
+        private readonly StockValueService $stockValue,
     ) {}
 
     /**
@@ -51,6 +53,7 @@ class AddOpeningStockAction
                 });
 
             foreach ($stockLines as [$item, $qty, $cost]) {
+                $before = $this->stockValue->snapshot([$item->id]);
                 $item->increment('quantity', $qty);
                 $item->update(array_filter([
                     'unit_cost' => $cost,
@@ -64,6 +67,7 @@ class AddOpeningStockAction
                 ]);
 
                 $this->autoPost->execute($movement, $item);
+                $this->stockValue->postDifference($before, [$item->id => round($qty * $cost, 2)], $item->code);
                 $movements[] = $movement;
             }
 

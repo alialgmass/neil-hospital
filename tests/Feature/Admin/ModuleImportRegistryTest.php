@@ -3,8 +3,10 @@
 namespace Tests\Feature\Admin;
 
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Insurance\Models\InsuranceCompany;
 use Modules\Insurance\Models\PriceList;
 use Modules\Inventory\Models\InventoryItem;
@@ -123,6 +125,7 @@ class ModuleImportRegistryTest extends TestCase
 
     public function test_purchases_import_creates_invoice_and_item(): void
     {
+        $this->seed(AccountsSeeder::class);
         $item = InventoryItem::create(['name' => 'أقراص باراسيتامول', 'quantity' => 0]);
         $supplier = Supplier::create(['name' => 'مورد النور']);
 
@@ -143,6 +146,7 @@ class ModuleImportRegistryTest extends TestCase
         $this->assertEquals(90, (float) $invoice->total); // 5*20 - 10
         $this->assertEquals($item->id, $invoice->items()->first()->item_id);
         $this->assertEquals(5, $item->fresh()->quantity);
+        $this->assertEquals(90, (float) JournalEntry::where('idempotency_key', "purchase_invoice:{$invoice->id}")->sole()->amount);
     }
 
     public function test_purchases_import_skips_duplicate_invoice(): void

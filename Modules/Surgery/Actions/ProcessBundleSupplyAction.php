@@ -34,8 +34,8 @@ class ProcessBundleSupplyAction
      * Deduct each sub-item from inventory, post accounting entries, and return
      * the bundle as a single supply-line entry ready to be stored in supplies_used.
      *
-     * Inventory consumption posts regardless of pay method, at PURCHASE price,
-     * to the department's cost account (Dr 5010 surgery / 5020 lasik — Cr
+     * Inventory consumption posts regardless of pay method, at the item's own
+     * current cost (never the copy kept on the bundle, which goes stale), to the department's cost account (Dr 5010 surgery / 5020 lasik — Cr
      * 1051); an insurance case's consumption is tagged CC-INS (guide §2.5).
      *
      * No supplies charge is ever posted against the doctor (Dr 22xx / Cr
@@ -97,7 +97,7 @@ class ProcessBundleSupplyAction
                 InventoryItem::findOrFail($item->inventory_item_id),
                 StockMovementType::Issue,
                 (float) $deductQty,
-                (float) $item->unit_cost,
+                (float) $item->inventoryItem?->unit_cost,
                 $permit,
                 $permit->permit_no,
                 [
@@ -108,7 +108,7 @@ class ProcessBundleSupplyAction
                 ],
             );
 
-            $cost = round($deductQty * (float) $item->unit_cost, 2);
+            $cost = round($deductQty * (float) $item->inventoryItem?->unit_cost, 2);
             if ($cost > 0) {
                 $category = $item->inventoryItem?->category;
                 $expenseId = $this->accountResolver->id(AccountCode::consumptionCostCode($department, $category));
@@ -186,7 +186,7 @@ class ProcessBundleSupplyAction
                 'item_id' => $item->inventory_item_id,
                 'item_name' => $item->item_name,
                 'qty' => $permitQty,
-                'unit_cost' => (float) $item->unit_cost,
+                'unit_cost' => (float) $item->inventoryItem?->unit_cost,
             ]);
         }
 

@@ -2,6 +2,7 @@
 
 namespace Modules\Inventory\Actions;
 
+use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Actions\AutoPostPurchaseInvoiceAction;
 use Modules\Admin\Services\ActivityLogService;
 use Modules\Inventory\Models\PurchaseInvoice;
@@ -17,9 +18,12 @@ class ReceivePurchaseInvoiceAction
 
     public function execute(array $data, array $items): PurchaseInvoice
     {
-        $invoice = $this->purchaseInvoiceService->create($data, $items);
+        $invoice = DB::transaction(function () use ($data, $items): PurchaseInvoice {
+            $invoice = $this->purchaseInvoiceService->create($data, $items);
+            $this->autoPost->execute($invoice);
 
-        $this->autoPost->execute($invoice);
+            return $invoice;
+        });
 
         $this->activityLogService->log(
             action: 'create',

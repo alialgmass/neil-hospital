@@ -21,6 +21,7 @@ class InventoryService
     public function __construct(
         private readonly RecordStockMovementAction $recordMovement,
         private readonly AutoPostStockAdjustmentAction $autoPostAdjustment,
+        private readonly StockValueService $stockValue,
     ) {}
 
     /**
@@ -107,12 +108,24 @@ class InventoryService
         });
     }
 
+    /**
+     * Update an item; a new cost on stock already held changes its value, so
+     * the difference is posted.
+     *
+     * @param  array<string, mixed>  $data
+     */
     public function update(string $id, array $data): InventoryItem
     {
-        $item = InventoryItem::findOrFail($id);
-        $item->update($data);
+        return DB::transaction(function () use ($id, $data): InventoryItem {
+            $item = InventoryItem::findOrFail($id);
+            $changesCost = array_key_exists('unit_cost', $data) && (float) $data['unit_cost'] !== (float) $item->unit_cost;
+            $before = $changesCost ? $this->stockValue->snapshot([$id]) : [];
 
-        return $item;
+            $item->update($data);
+            $this->stockValue->postDifference($before, reference: $item->code);
+
+            return $item;
+        });
     }
 
     public function setActive(string $id, bool $isActive): InventoryItem

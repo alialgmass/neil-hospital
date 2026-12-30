@@ -6,7 +6,6 @@ use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Actions\AutoPostPurchaseInvoiceAction;
 use Modules\Admin\Services\ActivityLogService;
 use Modules\Inventory\Enums\PurchasePayMethod;
-use Modules\Inventory\Models\InventoryItem;
 use Modules\Inventory\Models\InventoryProduct;
 use Modules\Inventory\Models\PurchaseInvoice;
 use Modules\Inventory\Services\PurchaseInvoiceService;
@@ -77,15 +76,6 @@ class CreateStorePurchaseInvoiceAction
                 'paid_amount' => $payMethod === PurchasePayMethod::Credit ? 0 : $total,
                 'notes' => $data['notes'] ?? null,
             ], $items);
-
-            // The discount lowers what the stock actually cost: spread it pro-rata onto each line's unit cost.
-            if ($discount > 0 && $subtotal > 0) {
-                $factor = $total / $subtotal;
-
-                foreach ($items as $item) {
-                    InventoryItem::whereKey($item['item_id'])->update(['unit_cost' => round($item['unit_cost'] * $factor, 2)]);
-                }
-            }
 
             $this->autoPost->execute($invoice);
 
