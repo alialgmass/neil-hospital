@@ -546,6 +546,12 @@ function printPage() {
                         type="date"
                         class="w-full rounded-lg border border-hospital-border px-3 py-2 text-sm focus:border-hospital-primary focus:outline-none"
                     />
+                    <p
+                        v-if="form.errors.date"
+                        class="mt-1 text-xs text-hospital-danger"
+                    >
+                        {{ form.errors.date }}
+                    </p>
                 </div>
                 <div class="col-span-2">
                     <label class="mb-1 block text-sm font-medium">البيان</label>

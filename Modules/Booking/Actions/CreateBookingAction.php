@@ -13,8 +13,7 @@ use Modules\Booking\Services\BookingService;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Insurance\Models\InsuranceClaim;
-use Modules\Insurance\Models\PatientCashEntry;
-use Modules\Insurance\Models\PriceList;
+use Modules\Insurance\Services\InsuranceCoverageService;
 use Modules\Insurance\States\DraftState;
 use Modules\Surgery\DTOs\SurgeryData;
 use Modules\Surgery\Services\SurgeryService;
@@ -30,25 +29,26 @@ class CreateBookingAction
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
+        private readonly InsuranceCoverageService $insuranceCoverage,
     ) {}
 
     public function execute(BookingData $data, int $createdBy): Booking
     {
+        $isUncovered = $this->insuranceCoverage->isUncovered($data->insCompanyId, $data->serviceId);
+
+        // The company pays nothing of a service it does not cover: a share
+        // left on it would make the pay screen ask the patient for the rest only.
+        if ($isUncovered) {
+            $data = $data->withoutInsurerShare();
+        }
+
         $booking = $this->bookingService->create($data, $createdBy);
 
         if ($data->insCompanyId) {
             $patientShare = max(0, $data->price - $data->discount - $data->insAmount);
 
-            $hasContractPrice = PriceList::query()->where('ins_company_id', $data->insCompanyId)->where('is_active', true)->whereHas('items', fn ($query) => $query->where('service_id', $data->serviceId))->exists();
-            $hasAnyContract = PriceList::query()->where('ins_company_id', $data->insCompanyId)->where('is_active', true)->exists();
-
-            if ($hasAnyContract && ! $hasContractPrice) {
-                PatientCashEntry::create([
-                    'booking_id' => $booking->id, 'insurance_company_id' => $data->insCompanyId,
-                    'description' => "خدمة غير مغطاة: {$booking->service_name}", 'department' => $booking->dept->value,
-                    'amount' => max(0, $data->price - $data->discount), 'entry_date' => $booking->visit_date,
-                    'status' => 'due',
-                ]);
+            if ($isUncovered) {
+                $this->insuranceCoverage->syncCashDue($booking);
             } else {
                 $claim = InsuranceClaim::create([
                     'booking_id' => $booking->id,

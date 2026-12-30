@@ -9,6 +9,7 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\InsuranceCompany;
 use Modules\Booking\Models\Service;
 use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Insurance\Models\PriceList;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -87,6 +88,33 @@ class SalesInvoiceInsuranceTest extends TestCase
         $this->assertSame($company->id, $claim->insurance_company_id);
         $this->assertEquals(400.0, (float) $claim->insurance_share);
         $this->assertEquals(100.0, (float) $claim->patient_share);
+    }
+
+    public function test_a_service_the_insurer_does_not_cover_is_owed_by_the_patient_not_claimed(): void
+    {
+        $booking = $this->createBooking();
+        $company = InsuranceCompany::create(['name' => 'شركة التأمين الأهلية', 'coverage_pct' => 80]);
+        PriceList::create(['name' => 'قائمة الشركة', 'ins_company_id' => $company->id, 'is_active' => true]);
+
+        $this->actingAs($this->user)
+            ->post('/sales-invoices', [
+                'booking_id' => $booking->id, 'amount_paid' => 100, 'pay_method' => 'insurance',
+                'ins_company_id' => $company->id, 'ins_amount' => 400, 'discount' => 0,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseMissing('insurance_claims', ['booking_id' => $booking->id]);
+        $this->assertDatabaseHas('bookings', ['id' => $booking->id, 'ins_amount' => 0, 'pay_status' => 'partial']);
+        $this->assertDatabaseHas('patient_cash_entries', ['booking_id' => $booking->id, 'amount' => 400, 'status' => 'due']);
+    }
+
+    public function test_the_invoice_page_opens_for_a_booking(): void
+    {
+        $this->user->givePermissionTo(Permission::firstOrCreate(['name' => 'booking.view', 'guard_name' => 'web']));
+
+        $this->withoutVite()->actingAs($this->user)
+            ->get(route('sales-invoices.show', $this->createBooking()->id))
+            ->assertOk();
     }
 
     public function test_insurance_company_is_required_when_pay_method_is_insurance(): void

@@ -11,6 +11,7 @@ use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
 use Modules\Insurance\States\ClaimStatus;
+use Modules\Insurance\States\ClosedState;
 use Modules\Insurance\States\PaidState;
 
 class ReportingService
@@ -216,7 +217,7 @@ class ReportingService
 
         $rows = $bookings->map(function ($booking) use ($doctors) {
             $doctor = $doctors->get($booking->doctor_id);
-            $isSettled = $booking->claim_status === PaidState::$name;
+            $isSettled = in_array($booking->claim_status, [PaidState::$name, ClosedState::$name], true);
 
             return (object) [
                 'doctor_name' => $doctor?->name,

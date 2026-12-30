@@ -19,6 +19,7 @@ use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Services\DoctorClaimsService;
 use Modules\Doctor\Services\DoctorShareLookup;
+use Modules\Insurance\Services\InsuranceRevenueService;
 
 /**
  * Keeps a booking's doctor entitlement (مستحق الطبيب) — and its matching
@@ -37,6 +38,7 @@ class SyncDoctorEntitlementAction
         private readonly JournalService $journalService,
         private readonly SyncDelegatedDoctorEntitlementAccrualAction $syncDelegatedAccrual,
         private readonly DoctorClaimsService $doctorClaimsService,
+        private readonly InsuranceRevenueService $insuranceRevenue,
     ) {}
 
     public function execute(Booking $booking): void
@@ -239,7 +241,7 @@ class SyncDoctorEntitlementAction
 
         $this->reverseAccrual($booking);
 
-        if ($source === EntitlementSource::Insurance) {
+        if ($source === EntitlementSource::Insurance && ! $this->insuranceRevenue->isFundedByPatient($booking)) {
             $this->autoPostInsuranceDoctorCash->execute(
                 amount: $amount,
                 doctorId: $doctor->id,

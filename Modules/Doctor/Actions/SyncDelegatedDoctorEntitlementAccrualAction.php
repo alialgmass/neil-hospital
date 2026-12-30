@@ -10,6 +10,7 @@ use Modules\Doctor\Enums\DelegationStatus;
 use Modules\Doctor\Enums\EntitlementSource;
 use Modules\Doctor\Models\BookingDoctorDelegation;
 use Modules\Doctor\Models\Doctor;
+use Modules\Insurance\Services\InsuranceRevenueService;
 
 /**
  * Insurance/contract counterpart of PostDelegatedDoctorDuesForPaymentAction:
@@ -26,6 +27,7 @@ class SyncDelegatedDoctorEntitlementAccrualAction
     public function __construct(
         private readonly AutoPostDoctorDuesAction $autoPostDoctorDues,
         private readonly AutoPostInsuranceDoctorCashPaymentAction $autoPostInsuranceDoctorCash,
+        private readonly InsuranceRevenueService $insuranceRevenue,
     ) {}
 
     public function execute(Booking $booking): void
@@ -67,7 +69,7 @@ class SyncDelegatedDoctorEntitlementAccrualAction
             $earlierPostings = JournalEntry::where('idempotency_key', 'like', "{$key}%")->count();
             $key .= $earlierPostings > 0 ? ":r{$earlierPostings}" : '';
 
-            if ($source === EntitlementSource::Insurance) {
+            if ($source === EntitlementSource::Insurance && ! $this->insuranceRevenue->isFundedByPatient($booking)) {
                 $this->autoPostInsuranceDoctorCash->execute(
                     amount: $amount,
                     doctorId: $doctor->id,

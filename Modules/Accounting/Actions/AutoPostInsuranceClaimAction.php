@@ -13,6 +13,7 @@ use Modules\Accounting\Services\InsuranceReceivableAccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Insurance\States\ClosedState;
 use Modules\Insurance\States\PaidState;
 
 class AutoPostInsuranceClaimAction
@@ -112,7 +113,7 @@ class AutoPostInsuranceClaimAction
     public function reverseForBooking(string $bookingId, string $reason): void
     {
         InsuranceClaim::where('booking_id', $bookingId)->get()
-            ->reject(fn (InsuranceClaim $claim) => $claim->status instanceof PaidState)
+            ->reject(fn (InsuranceClaim $claim) => $claim->status instanceof PaidState || $claim->status instanceof ClosedState)
             ->each(fn (InsuranceClaim $claim) => $this->reverseRecognition($claim, $reason));
     }
 

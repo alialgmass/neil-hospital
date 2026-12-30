@@ -315,9 +315,18 @@ function recalcPrice() {
     const price = servicePrice(service);
     form.price = String(price);
     form.ins_amount =
-        isInsurance.value && form.ins_company_id
+        isInsurance.value && form.ins_company_id && !isUncovered(service)
             ? String(insuranceShare(price))
             : '0';
+}
+
+// The company pays nothing of a service its price list does not carry: the
+// patient owes all of it (mirrors InsuranceCoverageService::isUncovered()).
+function isUncovered(service: Service): boolean {
+    return (
+        activePriceList.value !== undefined &&
+        !activePriceList.value.items.some((i) => i.service_id === service.id)
+    );
 }
 
 // Mirrors BookingPriceResolver: the insurance price-list price when the

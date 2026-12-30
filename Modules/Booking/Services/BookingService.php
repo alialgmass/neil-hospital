@@ -195,6 +195,10 @@ class BookingService
                 'pay_method' => $data->payMethod,
                 'ins_company_id' => $data->insCompanyId,
                 'pay_status' => $payStatus,
+                'paid_amount' => $paidAmount,
+                'dept' => $data->dept,
+                'service_id' => $data->serviceId,
+                'doctor_id' => $data->doctorId,
             ]));
         }
 
@@ -283,7 +287,7 @@ class BookingService
             'discount' => $discount,
         ]);
 
-        if ($isInsurance && ! empty($data['ins_company_id'])) {
+        if ($isInsurance && ! empty($data['ins_company_id']) && empty($data['is_uncovered'])) {
             $this->upsertInsuranceClaim($booking, $data, $insAmount, $discount);
         }
 

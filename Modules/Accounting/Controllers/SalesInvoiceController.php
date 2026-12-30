@@ -14,16 +14,19 @@ use Modules\Booking\Enums\PayStatus;
 use Modules\Booking\Models\Booking;
 use Modules\Booking\Models\InsuranceCompany;
 use Modules\Booking\Services\BookingService;
+use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Insurance\Services\InsuranceCoverageService;
 
 class SalesInvoiceController extends Controller
 {
     public function __construct(
-        private readonly BookingService $bookingService
+        private readonly BookingService $bookingService,
+        private readonly InsuranceCoverageService $insuranceCoverage,
     ) {}
 
     public function show(string $bookingId): Response
     {
-        $booking = Booking::with(['doctor', 'creator'])->findOrFail($bookingId);
+        $booking = Booking::with('doctor')->findOrFail($bookingId);
 
         return Inertia::render('accounting/SalesInvoice', [
             'booking' => $booking,
@@ -56,10 +59,21 @@ class SalesInvoiceController extends Controller
             $releaseInsuranceClaim->assertReleasable($previous);
         }
 
-        $booking = $this->bookingService->recordPayment($data['booking_id'], $data);
+        // A service the insurer does not cover is the patient's to pay: no claim.
+        $isUncovered = $data['pay_method'] === PayMethod::Insurance->value
+            && $this->insuranceCoverage->isUncovered($data['ins_company_id'], $previous->service_id)
+            && InsuranceClaim::where('booking_id', $previous->id)->doesntExist();
+
+        $booking = $this->bookingService->recordPayment($data['booking_id'], [
+            ...$data,
+            ...($isUncovered ? ['ins_amount' => 0, 'is_uncovered' => true] : []),
+        ]);
 
         if ($leavesInsurer) {
             $releaseInsuranceClaim->execute($booking);
+            $this->insuranceCoverage->dropCashDue($booking);
+        } elseif ($isUncovered) {
+            $this->insuranceCoverage->syncCashDue($booking);
         }
 
         // Same posting as an edit that records money: revenue, the

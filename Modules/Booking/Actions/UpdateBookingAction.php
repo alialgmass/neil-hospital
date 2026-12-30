@@ -12,6 +12,7 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Services\BookingService;
 use Modules\Doctor\Actions\SyncDoctorEntitlementAction;
 use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Insurance\Services\InsuranceCoverageService;
 use Modules\Insurance\States\DraftState;
 use Modules\Surgery\Actions\SyncBookingSurgeryAction;
 
@@ -25,6 +26,7 @@ class UpdateBookingAction
         private readonly AutoPostInsuranceClaimAction $autoPostInsuranceClaim,
         private readonly ResyncBookingAccountingAction $resyncBookingAccounting,
         private readonly ReleaseInsuranceClaimAction $releaseInsuranceClaim,
+        private readonly InsuranceCoverageService $insuranceCoverage,
     ) {}
 
     public function execute(string $id, BookingData $data): Booking
@@ -36,10 +38,18 @@ class UpdateBookingAction
             $this->releaseInsuranceClaim->assertReleasable($old);
         }
 
+        $isUncovered = $this->insuranceCoverage->isUncovered($data->insCompanyId, $data->serviceId)
+            && InsuranceClaim::where('booking_id', $old->id)->doesntExist();
+
+        if ($isUncovered) {
+            $data = $data->withoutInsurerShare();
+        }
+
         $booking = $this->bookingService->update($id, $data);
 
         if ($leavesInsurer) {
             $this->releaseInsuranceClaim->execute($booking);
+            $this->insuranceCoverage->dropCashDue($booking);
         } elseif ($data->insCompanyId) {
             $this->syncInsuranceClaim($booking, $old, $data);
         }
@@ -99,7 +109,8 @@ class UpdateBookingAction
 
     /**
      * Keep the booking's insurance claim in sync with edits.
-     * - No claim yet and a company is now set → create one (mirrors CreateBookingAction).
+     * - No claim yet and a company is now set → create one, or the patient's cash due when
+     *   the company does not cover the service (mirrors CreateBookingAction).
      * - The company was removed → ReleaseInsuranceClaimAction, not here.
      * - A claim already exists and is still a draft → refresh it in place so a changed
      *   company or amount doesn't leave a stale claim behind.
@@ -127,6 +138,14 @@ class UpdateBookingAction
         $claim = InsuranceClaim::where('booking_id', $booking->id)->first();
 
         if (! $claim) {
+            if ($this->insuranceCoverage->isUncovered($data->insCompanyId, $data->serviceId)) {
+                $this->insuranceCoverage->syncCashDue($booking);
+
+                return;
+            }
+
+            $this->insuranceCoverage->dropCashDue($booking);
+
             try {
                 $claim = InsuranceClaim::create([
                     ...$claimAttributes,

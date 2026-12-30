@@ -26,6 +26,7 @@ use Modules\Doctor\Models\DoctorEntitlement;
 use Modules\Doctor\Models\DoctorPayment;
 use Modules\Doctor\Strategies\DoctorShare\DoctorShareContext;
 use Modules\Doctor\Strategies\DoctorShare\DoctorShareStrategyResolver;
+use Modules\Insurance\States\ClosedState;
 use Modules\Insurance\States\PaidState;
 
 class DoctorClaimsService
@@ -126,7 +127,7 @@ class DoctorClaimsService
 
             DB::table('insurance_claims')
                 ->whereIn('booking_id', $chunk->all())
-                ->where('status', PaidState::$name)
+                ->whereIn('status', [PaidState::$name, ClosedState::$name])
                 ->pluck('booking_id')
                 ->each(function (string $bookingId) use (&$paidClaims): void {
                     $paidClaims[$bookingId] = 1;
@@ -714,7 +715,7 @@ class DoctorClaimsService
 
         return ! DB::table('insurance_claims')
             ->where('booking_id', $booking->id)
-            ->where('status', PaidState::$name)
+            ->whereIn('status', [PaidState::$name, ClosedState::$name])
             ->exists();
     }
 

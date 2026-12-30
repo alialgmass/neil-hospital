@@ -3,6 +3,7 @@
 namespace Modules\Clinic\Actions;
 
 use App\Services\ActivityLogService;
+use Modules\Booking\Actions\EnsureBookingIsPaidAction;
 use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
 use Modules\Booking\States\CompletedState;
 use Modules\Clinic\DTOs\ClinicSheetData;
@@ -17,6 +18,7 @@ class RecordClinicSheetAction
         private readonly BookingRepositoryInterface $bookingRepository,
         private readonly ActivityLogService $activityLog,
         private readonly SyncDoctorEntitlementAction $syncDoctorEntitlement,
+        private readonly EnsureBookingIsPaidAction $ensureBookingIsPaid,
     ) {}
 
     public function execute(ClinicSheetData $data): ClinicSheet
@@ -57,7 +59,7 @@ class RecordClinicSheetAction
 
         // Auto-advance booking to completed — once it is paid. The sheet itself
         // is saved either way.
-        if (! $this->bookingRepository->findOrFail($data->bookingId)->isAwaitingPayment()) {
+        if ($this->ensureBookingIsPaid->blockerFor($this->bookingRepository->findOrFail($data->bookingId)) === null) {
             $booking = $this->bookingRepository->updateStatus($data->bookingId, CompletedState::$name);
             $this->syncDoctorEntitlement->execute($booking);
         }

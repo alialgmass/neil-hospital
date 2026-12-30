@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Enums\Subledger;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 
 /**
  * Checks the live ledger against the acceptance criteria of the
@@ -112,8 +113,9 @@ class GuideConformanceService
     }
 
     /**
-     * A doctor's payable (2201–2299) is a credit: a debit balance means the
-     * doctor was paid more than was ever due to him.
+     * A doctor's payable (2201–2299) is a credit. A debit balance is a payout
+     * above the dues only for the part the doctor's own case debts do not
+     * explain: a debt carried over to the next payout is not a fault.
      */
     private function noDoctorPaidAboveDues(): array
     {
@@ -123,11 +125,32 @@ class GuideConformanceService
             ->where('parent_id', $parentId)
             ->where('balance', '<=', -0.01)
             ->orderBy('code')
-            ->get(['code', 'name', 'balance'])
-            ->map(fn ($account) => sprintf('%s %s — مدفوع أكثر من المستحق بـ %.2f', $account->code, $account->name, abs((float) $account->balance)))
+            ->get(['id', 'code', 'name', 'balance'])
+            ->map(fn (object $account): array => [
+                'account' => $account,
+                'overpaid' => round(-(float) $account->balance - $this->caseDebtOn($account->id), 2),
+            ])
+            ->filter(fn (array $row): bool => $row['overpaid'] >= 0.01)
+            ->map(fn (array $row): string => sprintf('%s %s — مدفوع أكثر من المستحق بـ %.2f', $row['account']->code, $row['account']->name, $row['overpaid']))
+            ->values()
             ->all();
 
         return ['label' => 'لا يوجد طبيب صُرف له أكثر من مستحقاته', 'passed' => $details === [], 'details' => $details];
+    }
+
+    /** What the doctor's uncollected cases put on the account, net of reversals. */
+    private function caseDebtOn(string $accountId): float
+    {
+        $debtIds = DB::table('journal_entries')
+            ->where('idempotency_key', 'like', SyncDoctorDebtAction::KEY_PREFIX.':%')
+            ->select('id');
+
+        $lines = fn (string $side): float => (float) DB::table('journal_entries')
+            ->where($side, $accountId)
+            ->where(fn ($query) => $query->whereIn('id', $debtIds)->orWhereIn('reversal_of_id', $debtIds))
+            ->sum('amount');
+
+        return round($lines('debit_account_id') - $lines('credit_account_id'), 2);
     }
 
     /**

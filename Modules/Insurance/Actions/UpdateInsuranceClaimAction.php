@@ -44,12 +44,17 @@ class UpdateInsuranceClaimAction
             $this->autoPost->recognize($claim);
         }
 
-        // Post collection entry and mark booking paid when claim is collected
+        // Post collection entry and mark the booking paid, once nothing is left on the patient,
+        // when the claim is collected
         if ($claim->status instanceof PaidState && $oldStatus !== PaidState::$name) {
             $this->autoPost->onCollect($claim);
 
             if ($claim->booking_id) {
-                $claim->booking->update(['pay_status' => PayStatus::Paid->value]);
+                // The company settled its share; the patient's own share is
+                // still to be collected on the pay screen.
+                if (round((float) $claim->patient_share - (float) $claim->booking->paid_amount, 2) <= 0) {
+                    $claim->booking->update(['pay_status' => PayStatus::Paid->value]);
+                }
 
                 // Labs insurance: the doctor's due is recognised only now,
                 // at claim settlement.

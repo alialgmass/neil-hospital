@@ -21,6 +21,7 @@ use Modules\Doctor\Actions\PostDelegatedDoctorDuesForPaymentAction;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
 use Modules\Doctor\Models\Doctor;
 use Modules\Doctor\Services\DoctorClaimsService;
+use Modules\Insurance\Services\InsuranceCoverageService;
 
 class PayBookingController extends Controller
 {
@@ -32,6 +33,7 @@ class PayBookingController extends Controller
         private readonly PostDelegatedDoctorDuesForPaymentAction $postDelegatedDues,
         private readonly SyncBookingDoctorDuesAction $syncBookingDoctorDues,
         private readonly BookingPriceResolver $bookingPriceResolver,
+        private readonly InsuranceCoverageService $insuranceCoverage,
     ) {}
 
     public function __invoke(Request $request, string $id): RedirectResponse
@@ -62,6 +64,9 @@ class PayBookingController extends Controller
         $booking = DB::transaction(fn (): Booking => $this->collect(
             Booking::whereKey($id)->lockForUpdate()->firstOrFail(), $paymentAmount, $tender,
         ))->fresh();
+
+        // The collection screen asks for the same money.
+        $this->insuranceCoverage->refreshCashDue($booking);
 
         // On an insurance / contract booking the money still came in by some
         // means: cash unless the screen said otherwise.

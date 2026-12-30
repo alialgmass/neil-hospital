@@ -7,10 +7,15 @@ use App\Services\AlertService;
 use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Models\Account;
+use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\GuideConformanceService;
 use Modules\Accounting\Services\InsuranceReceivableAccountResolver;
+use Modules\Accounting\Services\JournalService;
+use Modules\Accounting\Services\SubledgerAccountResolver;
 use Modules\Doctor\Actions\RecordDoctorPaymentAction;
+use Modules\Doctor\Actions\SyncDoctorDebtAction;
 use Modules\Doctor\Models\Doctor;
 use Modules\Insurance\Models\InsuranceCompany;
 use Modules\Inventory\Models\InventoryItem;
@@ -59,6 +64,46 @@ class LedgerIntegrityChecksTest extends TestCase
 
         $this->assertFalse($check['passed']);
         $this->assertStringContainsString('900.00', $check['details'][0]);
+    }
+
+    public function test_a_doctors_case_debt_is_not_reported_as_an_overpayment(): void
+    {
+        $doctor = Doctor::create(['name' => 'د. مدين', 'fee_type' => 'percentage', 'fee_value' => 50, 'is_active' => true]);
+        $this->postCaseDebt($doctor, 450);
+
+        $this->assertTrue($this->checks()['doctor_overpaid']['passed']);
+
+        app(RecordDoctorPaymentAction::class)->execute([
+            'doctor_id' => $doctor->id, 'amount' => 100, 'method' => 'cash', 'paid_at' => today()->toDateString(),
+        ]);
+
+        $check = $this->checks()['doctor_overpaid'];
+        $this->assertFalse($check['passed']);
+        $this->assertStringContainsString('100.00', $check['details'][0]);
+    }
+
+    public function test_a_reversed_case_debt_no_longer_explains_a_debit_balance(): void
+    {
+        $doctor = Doctor::create(['name' => 'د. مدين', 'fee_type' => 'percentage', 'fee_value' => 50, 'is_active' => true]);
+        $debt = $this->postCaseDebt($doctor, 450);
+        app(JournalService::class)->reverse($debt, JournalSource::REVERSAL, 'P-1', 'عكس مديونية', today()->toDateString());
+        app(RecordDoctorPaymentAction::class)->execute([
+            'doctor_id' => $doctor->id, 'amount' => 100, 'method' => 'cash', 'paid_at' => today()->toDateString(),
+        ]);
+
+        $this->assertStringContainsString('100.00', $this->checks()['doctor_overpaid']['details'][0]);
+    }
+
+    private function postCaseDebt(Doctor $doctor, float $amount): JournalEntry
+    {
+        $payable = app(SubledgerAccountResolver::class)->forDoctor($doctor->id);
+
+        return app(JournalService::class)->record([
+            'date' => today()->toDateString(), 'description' => 'مديونية حالة', 'amount' => $amount,
+            'debit_account_id' => $payable, 'credit_account_id' => Account::where('code', '4010')->value('id'),
+            'source' => JournalSource::DOCTOR_PAYMENT, 'reference' => 'P-1',
+            'idempotency_key' => SyncDoctorDebtAction::KEY_PREFIX.':P-1:1:x:450',
+        ]);
     }
 
     public function test_an_item_sale_without_its_revenue_entry_is_flagged(): void

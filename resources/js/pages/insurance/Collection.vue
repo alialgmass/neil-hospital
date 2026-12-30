@@ -23,6 +23,7 @@ const ACTION_LABELS: Record<string, string> = {
 const actionLabel = (action: string): string => ACTION_LABELS[action] ?? action;
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
+import { toast } from 'vue-sonner';
 import {
     advance,
     collect,
@@ -130,7 +131,10 @@ function closeCollectionDay() {
     router.post(closeDay().url, {}, { preserveScroll: true });
 }
 function collectPatientCash(id: string) {
-    router.post(collectCash(id).url, {}, { preserveScroll: true });
+    router.post(collectCash(id).url, {}, {
+        preserveScroll: true,
+        onError: (errors) => toast.error(Object.values(errors)[0]),
+    });
 }
 
 const ageClass = (age: number | null) => (age === null ? '' : age <= 30 ? 'text-hospital-success' : age <= 60 ? 'text-hospital-warning' : 'text-hospital-danger');

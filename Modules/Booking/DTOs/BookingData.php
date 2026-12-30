@@ -42,6 +42,12 @@ readonly class BookingData
         public array $services = [],
     ) {}
 
+    /** The same booking with nothing on the insurer. */
+    public function withoutInsurerShare(): self
+    {
+        return new self(...[...get_object_vars($this), 'insAmount' => 0.0]);
+    }
+
     public static function fromArray(array $data): self
     {
         return new self(

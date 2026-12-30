@@ -3,6 +3,7 @@
 namespace Tests\Feature\Surgery;
 
 use App\Models\User;
+use Database\Seeders\AccountsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Booking\Models\Booking;
 use Modules\Surgery\Models\OrBed;
@@ -25,6 +26,7 @@ class SurgeryReportCompletesBedTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->seed(AccountsSeeder::class);
 
         $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         foreach (['surgery.view', 'surgery.write'] as $perm) {

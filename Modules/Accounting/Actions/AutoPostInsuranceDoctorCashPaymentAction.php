@@ -6,14 +6,13 @@ use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\CostCenter;
 use Modules\Accounting\Enums\JournalSource;
 use Modules\Accounting\Exceptions\AccountingException;
-use Modules\Accounting\Models\Account;
 use Modules\Accounting\Models\JournalEntry;
 use Modules\Accounting\Services\AccountResolver;
 use Modules\Accounting\Services\JournalNarration;
 use Modules\Accounting\Services\JournalService;
 use Modules\Accounting\Services\SubledgerAccountResolver;
 use Modules\Booking\Models\Booking;
-use Modules\Insurance\Models\InsuranceClaim;
+use Modules\Insurance\Services\InsuranceRevenueService;
 
 /**
  * Insurance doctor fees: a fixed amount per case, expensed to 5130 and
@@ -28,6 +27,7 @@ class AutoPostInsuranceDoctorCashPaymentAction
         private readonly JournalService $journalService,
         private readonly AccountResolver $accountResolver,
         private readonly SubledgerAccountResolver $subledgers,
+        private readonly InsuranceRevenueService $insuranceRevenue,
     ) {}
 
     /**
@@ -36,7 +36,8 @@ class AutoPostInsuranceDoctorCashPaymentAction
      * $reference is the booking's file_no. Guide §2.3: the doctor's cash fee
      * (1ج) is one of three same-day entries of an insurance case, so it is
      * refused unless the case's claim revenue (1أ: Dr 1031–1047 / Cr
-     * 4110–4150) is already recognized — 5130 can never move on its own.
+     * 4110–4150) is already recognized — 5130 can never move on its own. A
+     * case the patient alone pays for is not posted here.
      *
      * @throws AccountingException
      */
@@ -83,20 +84,9 @@ class AutoPostInsuranceDoctorCashPaymentAction
 
     private function hasRecognizedInsuranceRevenue(string $fileNo): bool
     {
-        $bookingId = Booking::where('file_no', $fileNo)->value('id');
+        $booking = Booking::where('file_no', $fileNo)->first();
 
-        if (! $bookingId) {
-            return false;
-        }
-
-        $revenueIds = Account::whereIn('code', AccountCode::insuranceRevenueCodes())->pluck('id');
-
-        return InsuranceClaim::where('booking_id', $bookingId)->pluck('id')
-            ->contains(fn (string $claimId) => JournalEntry::where('idempotency_key', 'like', "insurance_claim_submit:{$claimId}%")
-                ->whereIn('credit_account_id', $revenueIds)
-                ->whereNull('reversed_at')
-                ->whereNull('reversal_of_id')
-                ->exists());
+        return $booking !== null && $this->insuranceRevenue->hasRecognizedClaim($booking);
     }
 
     /**
