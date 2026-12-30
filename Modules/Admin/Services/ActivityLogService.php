@@ -2,14 +2,12 @@
 
 namespace Modules\Admin\Services;
 
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Request;
-use Modules\Admin\Models\ActivityLog;
+use Modules\Admin\Jobs\RecordActivityLogJob;
 
 class ActivityLogService
 {
     /**
-     * Record an activity event.
+     * Queue an activity event for writing to the activity log.
      */
     public function log(
         string $action,
@@ -19,18 +17,13 @@ class ActivityLogService
         array $oldValues = [],
         array $newValues = [],
     ): void {
-        $user = Auth::user();
-
-        ActivityLog::create([
-            'user_id' => $user?->id,
-            'user_name' => $user?->name,
-            'action' => $action,
-            'module' => $module,
-            'record_id' => $recordId,
-            'description' => $description,
-            'old_values' => $oldValues ?: null,
-            'new_values' => $newValues ?: null,
-            'ip_address' => Request::ip(),
-        ]);
+        dispatch(RecordActivityLogJob::forCurrentRequest(
+            $action,
+            $module,
+            $recordId,
+            $description,
+            $oldValues ?: null,
+            $newValues ?: null,
+        ));
     }
 }

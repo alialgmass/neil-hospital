@@ -9,14 +9,13 @@ use Modules\Booking\Models\Booking;
 use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
 use Modules\Booking\States\CancelledState;
 use Modules\Booking\States\CompletedState;
-use Modules\Surgery\Services\SurgeryService;
 
 class CancelBookingAction
 {
     public function __construct(
         private readonly BookingRepositoryInterface $bookingRepository,
-        private readonly SurgeryService $surgeryService,
         private readonly ActivityLogService $activityLog,
+        private readonly ReleaseCancelledBookingAction $releaseCancelledBooking,
     ) {}
 
     /**
@@ -42,7 +41,7 @@ class CancelBookingAction
 
         $booking = $this->bookingRepository->updateStatus($id, 'cancelled', $cancelReason);
 
-        $this->surgeryService->updateStatusByBooking($booking->id, 'cancelled');
+        $this->releaseCancelledBooking->execute($booking);
 
         $this->activityLog->log(
             action: 'cancelled',

@@ -2,7 +2,9 @@
 
 namespace Modules\Accounting\Services;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Modules\Accounting\Enums\AccountCode;
 use Modules\Accounting\Enums\AccountGroup;
 use Modules\Accounting\Models\Account;
 
@@ -11,22 +13,19 @@ class IncomeStatementService
     private const TAX_RATE = 0.15;
 
     /**
-     * Expense codes by category, per the Al-Nour accounting guide.
-     */
-    private const COST_OF_SERVICES = ['5010', '5020', '5030'];
-
-    private const DOCTOR_FEES = ['5110', '5120', '5130'];
-
-    /**
      * Build a detailed income statement grouped by the four sections from the guide:
      * (1) Revenues, (2) Cost of Services, (3) Doctor Fees, (4) Operating Expenses.
      */
     public function get(?string $from = null, ?string $to = null): array
     {
-        $accounts = Account::where('is_active', true)
-            ->whereIn('group', [AccountGroup::Revenues->value, AccountGroup::Expenses->value])
-            ->orderBy('code')
-            ->get();
+        $debitTotals = $this->sumsBySide('debit_account_id', $from, $to);
+        $creditTotals = $this->sumsBySide('credit_account_id', $from, $to);
+
+        $accounts = Account::reportable(
+            Account::whereIn('group', [AccountGroup::Revenues->value, AccountGroup::Expenses->value])->orderBy('code')->get(),
+            $debitTotals,
+            $creditTotals,
+        );
 
         $revenues = [];
         $costOfServices = [];
@@ -39,17 +38,8 @@ class IncomeStatementService
         $totalOperating = 0.0;
 
         foreach ($accounts as $account) {
-            $debits = (float) DB::table('journal_entries')
-                ->where('debit_account_id', $account->id)
-                ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
-                ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
-                ->sum('amount');
-
-            $credits = (float) DB::table('journal_entries')
-                ->where('credit_account_id', $account->id)
-                ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
-                ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
-                ->sum('amount');
+            $debits = (float) ($debitTotals[$account->id] ?? 0);
+            $credits = (float) ($creditTotals[$account->id] ?? 0);
 
             $balance = $account->group === AccountGroup::Revenues
                 ? $credits - $debits
@@ -64,11 +54,12 @@ class IncomeStatementService
 
             if ($account->group === AccountGroup::Revenues) {
                 $revenues[] = $row;
+                // Credits − debits: contra-revenue (4910 discounts / 4920 refunds) is already negative here.
                 $totalRevenue += $balance;
-            } elseif (in_array($account->code, self::COST_OF_SERVICES)) {
+            } elseif (in_array($account->code, AccountCode::costOfServiceCodes())) {
                 $costOfServices[] = $row;
                 $totalCost += $balance;
-            } elseif (in_array($account->code, self::DOCTOR_FEES)) {
+            } elseif (in_array($account->code, AccountCode::doctorFeeCodes())) {
                 $doctorFees[] = $row;
                 $totalDoctorFees += $balance;
             } else {
@@ -99,5 +90,16 @@ class IncomeStatementService
             'expenses' => array_merge($costOfServices, $doctorFees, $operatingExpenses),
             'totalExpense' => $totalCost + $totalDoctorFees + $totalOperating,
         ];
+    }
+
+    /** @return Collection<string, float> account id => summed amount */
+    private function sumsBySide(string $column, ?string $from, ?string $to): Collection
+    {
+        return DB::table('journal_entries')
+            ->when($from, fn ($q) => $q->whereDate('date', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('date', '<=', $to))
+            ->groupBy($column)
+            ->selectRaw("{$column} as account_id, SUM(amount) as total")
+            ->pluck('total', 'account_id');
     }
 }

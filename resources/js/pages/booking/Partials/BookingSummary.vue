@@ -7,9 +7,10 @@ interface Props {
     visitDate: string;
     visitTime: string;
     netAmount: number;
+    showAmount?: boolean;
 }
 
-defineProps<Props>();
+withDefaults(defineProps<Props>(), { showAmount: true });
 </script>
 
 <template>
@@ -36,9 +37,9 @@ defineProps<Props>();
                 <span class="pay-lbl">التاريخ</span>
                 <span class="pay-val">{{ visitDate }} {{ visitTime }}</span>
             </div>
-            <div class="pay-row">
+            <div v-if="showAmount" class="pay-row">
                 <span class="pay-lbl">إجمالي المستحق</span>
-                <span class="pay-val pay-val-total">{{ netAmount.toLocaleString('ar-EG') }} ج</span>
+                <span class="pay-val pay-val-total">{{ netAmount.toLocaleString('en-US') }} ج</span>
             </div>
         </div>
     </div>
@@ -54,19 +55,23 @@ defineProps<Props>();
 }
 
 .bk-title {
-    display: inline-block;
-    border-radius: 6px;
-    padding: 4px 14px;
-    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    font-size: 13px;
     font-weight: 700;
-    color: #fff;
-    margin-bottom: 12px;
-    letter-spacing: 0.3px;
+    color: var(--color-hospital-primary-dark, #072e63);
 }
 
-.bk-title-blue {
-    background: #0a4fa6;
+.bk-title::before {
+    content: '';
+    width: 4px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--color-hospital-accent, #00b5a4);
 }
+
 
 .pay-summary {
     background: #0d1f3c;

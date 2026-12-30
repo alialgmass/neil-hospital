@@ -2,6 +2,7 @@
 import { router, usePage } from '@inertiajs/vue3';
 import { Bell, Search, Plus, ChevronDown, LogOut, User, Settings } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
+import { findActiveNavEntry, navGroups } from '@/components/layout/navigation';
 import type { Auth } from '@/types';
 
 const page = usePage<{ 
@@ -17,6 +18,20 @@ const userRole = computed(() => user.value?.role ?? 'مسؤول');
 const userInitial = computed(() => userName.value.charAt(0).toUpperCase());
 const alertCount = computed(() => page.props.alert_count ?? 0);
 const alerts = computed(() => page.props.alerts);
+
+const activeNavEntry = computed(() => findActiveNavEntry(page.url));
+const pageTitle = computed(() => activeNavEntry.value?.title ?? '');
+const pageSection = computed(() => {
+    const entry = activeNavEntry.value;
+
+    if (!entry) {
+        return '';
+    }
+
+    const group = navGroups.find((navGroup) => navGroup.items.includes(entry));
+
+    return group && group.label !== entry.title && group.items.length > 1 ? group.label : '';
+});
 
 const searchQuery = ref('');
 const userMenuOpen = ref(false);
@@ -41,9 +56,11 @@ function closeUserMenu() {
 <template>
     <header class="topbar flex h-[58px] shrink-0 items-center justify-between border-b border-hospital-border bg-hospital-surface px-[22px] z-20">
         <!-- Topbar Left: Page Title -->
-        <div class="topbar-left flex items-center gap-3 md:gap-[12px]">
-            <h1 class="page-title font-sans text-base font-bold text-hospital-text" id="pageTitle">
-                لوحة التحكم
+        <div class="topbar-left flex min-w-0 items-center gap-2">
+            <span v-if="pageSection" class="hidden truncate text-[12px] font-medium text-hospital-text-3 sm:inline">{{ pageSection }}</span>
+            <span v-if="pageSection" class="hidden text-hospital-text-3 sm:inline" aria-hidden="true">/</span>
+            <h1 class="page-title truncate font-sans text-base font-bold text-hospital-text" id="pageTitle">
+                {{ pageTitle }}
             </h1>
         </div>
 
@@ -75,7 +92,7 @@ function closeUserMenu() {
             <!-- Quick Action: New Booking -->
             <button
                 type="button"
-                class="btn btn-p flex items-center gap-1.5 rounded-[7px] bg-hospital-primary px-[13px] py-[7px] text-[12px] font-medium text-white transition-all hover:bg-hospital-primary-light active:scale-95"
+                class="btn btn-p flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] bg-hospital-primary px-[13px] py-[7px] text-[12px] font-medium text-white transition-all hover:bg-hospital-primary-light active:scale-95"
                 @click="newBooking"
             >
                 <Plus class="h-3.5 w-3.5" />

@@ -58,13 +58,13 @@
                             <h3 class="text-[11px] font-bold text-hospital-text-3 mb-3 uppercase">الخدمات والرسوم</h3>
                             <div class="flex items-center justify-between py-2 border-b border-hospital-border/40">
                                 <span class="text-[12px] font-bold text-hospital-text">{{ booking.service_name }}</span>
-                                <span class="text-[12px] font-mono font-bold text-hospital-text">{{ booking.price.toFixed(2) }} ج</span>
+                                <span class="text-[12px] font-mono font-bold text-hospital-text">{{ price.toFixed(2) }} ج</span>
                             </div>
 
                             <div class="mt-4 space-y-2 bg-hospital-bg/30 p-4 rounded-xl">
                                 <div class="flex justify-between items-center text-[12px]">
                                     <span class="text-hospital-text-3">المجموع الفرعي</span>
-                                    <span class="font-bold text-hospital-text">{{ booking.price.toFixed(2) }} ج</span>
+                                    <span class="font-bold text-hospital-text">{{ price.toFixed(2) }} ج</span>
                                 </div>
                                 <div v-if="form.discount > 0" class="flex justify-between items-center text-[12px]">
                                     <span class="text-hospital-text-3">خصم نقدي</span>
@@ -139,8 +139,9 @@
 
                         <button 
                             type="submit" 
-                            class="w-full rounded-[8px] bg-hospital-primary py-3 text-[13px] font-bold text-white shadow-lg shadow-hospital-primary/20 transition-all hover:bg-hospital-primary-dark hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60" 
-                            :disabled="form.processing"
+                            class="w-full rounded-[8px] bg-hospital-primary py-3 text-[13px] font-bold text-white shadow-lg shadow-hospital-primary/20 transition-all hover:bg-hospital-primary-dark hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed" 
+                            :disabled="form.processing || !canWrite"
+                            :title="canWrite ? undefined : NO_PERMISSION_TITLE"
                         >
                             <div class="flex items-center justify-center gap-2">
                                 <Save class="h-4 w-4" v-if="!form.processing" />
@@ -159,6 +160,7 @@ import { Head, useForm } from '@inertiajs/vue3'
 import { Printer, Receipt, Save } from 'lucide-vue-next'
 import { computed, watch } from 'vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import { NO_PERMISSION_TITLE, usePermissions } from '@/composables/usePermissions'
 
 defineOptions({ layout: AppLayout })
 
@@ -179,30 +181,39 @@ interface Booking {
     patient_name: string
     dept: string
     service_name: string
-    price: number
+    price: number | string
     pay_status: string
     pay_method: string
     ins_company_id?: string | null
-    ins_amount: number
-    discount: number
+    ins_amount: number | string
+    discount: number | string
     doctor?: Doctor
 }
 
 const props = defineProps<{ booking: Booking; insuranceCompanies: InsuranceCompany[] }>()
 
+// ── Permissions ──
+const { can } = usePermissions()
+const canWrite = computed(() => can('booking.edit'))
+
+// Decimal columns arrive as strings.
+const price = Number(props.booking.price)
+const savedDiscount = Number(props.booking.discount || 0)
+const savedInsurerShare = props.booking.pay_method === 'insurance' ? Number(props.booking.ins_amount || 0) : 0
+
 const form = useForm({
     booking_id: props.booking.id,
-    amount_paid: props.booking.price - (props.booking.discount || 0),
+    amount_paid: Math.max(0, price - savedDiscount - savedInsurerShare),
     pay_method: props.booking.pay_method || 'cash',
     ins_company_id: props.booking.ins_company_id ?? '',
-    ins_amount: props.booking.ins_amount || 0,
-    discount: props.booking.discount || 0,
+    ins_amount: savedInsurerShare,
+    discount: savedDiscount,
 })
 
 const isInsurance = computed(() => form.pay_method === 'insurance')
 
 const netDue = computed(() =>
-    Math.max(0, props.booking.price - (form.discount || 0) - (isInsurance.value ? form.ins_amount || 0 : 0)),
+    Math.max(0, price - (form.discount || 0) - (isInsurance.value ? form.ins_amount || 0 : 0)),
 )
 
 function recalcInsuranceShare() {
@@ -213,7 +224,7 @@ function recalcInsuranceShare() {
     }
 
     const company = props.insuranceCompanies.find((c) => c.id === form.ins_company_id)
-    const base = props.booking.price - (form.discount || 0)
+    const base = price - (form.discount || 0)
     form.ins_amount = company ? Math.round(((base * company.coverage_pct) / 100) * 100) / 100 : 0
 }
 
@@ -234,6 +245,10 @@ watch([() => form.ins_company_id, () => form.discount], () => {
 })
 
 function submit() {
+    if (!canWrite.value) {
+        return
+    }
+
     form.post('/sales-invoices')
 }
 

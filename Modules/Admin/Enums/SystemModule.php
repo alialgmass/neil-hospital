@@ -12,11 +12,14 @@ enum SystemModule: string
     case Surgery = 'surgery';
     case Lasik = 'lasik';
     case Laser = 'laser';
+    case Pentacam = 'pentacam';
     case Doctors = 'doctors';
     case Accounting = 'accounting';
     case Inventory = 'inventory';
     case Hr = 'hr';
     case Reports = 'reports';
+
+    const Insurance = 'insurance';
 
     public function label(): string
     {
@@ -27,6 +30,7 @@ enum SystemModule: string
             self::Surgery => 'العمليات',
             self::Lasik => 'الليزك',
             self::Laser => 'الليزر',
+            self::Pentacam => 'البنتكام',
             self::Doctors => 'الأطباء',
             self::Accounting => 'المالية والمحاسبة',
             self::Inventory => 'المخزن والخدمات',
@@ -43,16 +47,17 @@ enum SystemModule: string
     public function routePrefixes(): array
     {
         return match ($this) {
-            self::Booking => ['booking'],
+            self::Booking => ['booking', 'call-center'],
             self::Clinic => ['clinic'],
             self::Labs => ['labs'],
             self::Surgery => ['surgery', 'or-rooms'],
             self::Lasik => ['lasik'],
             self::Laser => ['laser'],
+            self::Pentacam => ['pentacam'],
             self::Doctors => ['doctors', 'dr-claims', 'dr-payments', 'doctor-shifts'],
             self::Accounting => ['treasury', 'journal', 'daily-journal', 'accounts', 'ledger', 'cost-centers', 'sales-invoices'],
-            self::Inventory => ['services', 'inventory', 'suppliers', 'purchases', 'stock-issue', 'stock-permits', 'supply-bundles', 'stock-take', 'insurance'],
-            self::Hr => ['employees', 'attendance', 'shifts', 'shift-handovers', 'leaves', 'payroll'],
+            self::Inventory => ['services', 'inventory', 'suppliers', 'purchases', 'item-sales', 'stock-issue', 'stock-permits', 'supply-bundles', 'stock-take', 'insurance'],
+            self::Hr => ['employees', 'attendance', 'shifts', 'shift-handovers', 'leaves', 'employee-deductions', 'payroll'],
             self::Reports => ['reports', 'archive'],
         };
     }
@@ -70,6 +75,7 @@ enum SystemModule: string
             self::Surgery => 'surgery',
             self::Lasik => 'lasik',
             self::Laser => 'laser',
+            self::Pentacam => 'pentacam',
             default => null,
         };
     }
@@ -105,8 +111,10 @@ enum SystemModule: string
      */
     public static function statuses(): array
     {
+        $enabled = self::enabledMap();
+
         return collect(self::cases())
-            ->mapWithKeys(fn (self $module) => [$module->value => $module->isEnabled()])
+            ->mapWithKeys(fn (self $module) => [$module->value => $enabled[$module->value]])
             ->all();
     }
 
@@ -119,10 +127,29 @@ enum SystemModule: string
      */
     public static function enabledDeptValues(): array
     {
+        $enabled = self::enabledMap();
+
         return collect(self::cases())
-            ->filter(fn (self $module) => $module->deptValue() !== null && $module->isEnabled())
+            ->filter(fn (self $module) => $module->deptValue() !== null && $enabled[$module->value])
             ->map(fn (self $module) => $module->deptValue())
             ->values()
+            ->all();
+    }
+
+    /**
+     * Every module's enabled flag, read in one query instead of one per
+     * module — same default as isEnabled() (a missing row means enabled).
+     *
+     * @return array<string, bool>
+     */
+    private static function enabledMap(): array
+    {
+        $values = Setting::query()
+            ->whereIn('key', array_map(fn (self $module) => $module->settingKey(), self::cases()))
+            ->pluck('value', 'key');
+
+        return collect(self::cases())
+            ->mapWithKeys(fn (self $module) => [$module->value => ($values[$module->settingKey()] ?? 'true') !== 'false'])
             ->all();
     }
 }

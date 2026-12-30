@@ -6,11 +6,26 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    /**
+     * Activity logs live on their own connection (the "logs" SQLite file by
+     * default), so user_id carries no foreign key to the main users table.
+     */
+    public function getConnection(): ?string
+    {
+        return config('activity-log.connection');
+    }
+
     public function up(): void
     {
-        Schema::create('activity_logs', function (Blueprint $table) {
+        $schema = Schema::connection($this->getConnection());
+
+        if ($schema->hasTable('activity_logs')) {
+            return;
+        }
+
+        $schema->create('activity_logs', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('user_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->unsignedBigInteger('user_id')->nullable();
             $table->string('user_name', 150)->nullable();    // snapshot — survives user deletion
             $table->string('action', 30);                   // created, updated, deleted, etc.
             $table->string('module', 60);                   // booking, clinic, surgery, …
@@ -23,11 +38,12 @@ return new class extends Migration
 
             $table->index(['module', 'record_id']);
             $table->index('user_id');
+            $table->index('created_at');
         });
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('activity_logs');
+        Schema::connection($this->getConnection())->dropIfExists('activity_logs');
     }
 };

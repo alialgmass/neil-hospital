@@ -4,6 +4,7 @@ namespace Modules\Surgery\DTOs;
 
 use App\Enums\Department;
 use App\Enums\EyeSide;
+use Modules\Booking\Models\Booking;
 use Modules\Surgery\Enums\Anaesthesia;
 use Modules\Surgery\States\SurgeryStatus;
 
@@ -21,7 +22,22 @@ readonly class SurgeryData
         public string|SurgeryStatus $status = 'scheduled',
         public ?string $preOpNotes = null,
         public ?string $scheduledAt = null,
+        /** @var array<int, array{doctor_id: string, role: string, service_id: ?string, service_name: string, amount: float}>|null null leaves the recorded lines alone */
+        public ?array $delegations = [],
     ) {}
+
+    /** The case a booking opens on its department's screen. */
+    public static function fromBooking(Booking $booking, ?int $orBedId = null): self
+    {
+        return new self(
+            bookingId: $booking->id,
+            dept: $booking->dept,
+            orBedId: $booking->dept->usesBeds() ? $orBedId : null,
+            surgeonId: $booking->doctor_id,
+            eye: $booking->eye_side,
+            procedure: $booking->service_name,
+        );
+    }
 
     public static function fromArray(array $data): self
     {
@@ -37,6 +53,7 @@ readonly class SurgeryData
             status: $data['status'] ?? 'scheduled',
             preOpNotes: $data['pre_op_notes'] ?? null,
             scheduledAt: $data['scheduled_at'] ?? null,
+            delegations: $data['delegations'] ?? [],
         );
     }
 }

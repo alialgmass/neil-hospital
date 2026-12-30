@@ -12,7 +12,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-    <div class="mt-2 flex items-center justify-between border-t border-hospital-border pt-4">
+    <div class="flex shrink-0 items-center justify-between rounded-b-2xl border-t border-hospital-border bg-hospital-surface px-6 py-3">
         <div class="flex items-center gap-2">
             <div class="h-2 w-2 rounded-full bg-hospital-success" />
             <span class="text-xs text-hospital-text-3">
