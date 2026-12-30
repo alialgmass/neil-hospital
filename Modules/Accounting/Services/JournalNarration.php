@@ -15,7 +15,8 @@ use Illuminate\Support\Str;
  */
 final class JournalNarration
 {
-    private const MAX_LENGTH = 300;
+    /** The size of the description columns (journal_entries, treasury_entries). */
+    public const MAX_LENGTH = 300;
 
     /**
      * @param  array<string, string|int|float|BackedEnum|null>  $details  label => value
@@ -32,7 +33,15 @@ final class JournalNarration
             }
         }
 
-        return Str::limit(implode(' — ', $parts), self::MAX_LENGTH, '…');
+        return self::fit(implode(' — ', $parts));
+    }
+
+    /** Shorten a بيان to what the column holds, the ellipsis included. */
+    public static function fit(string $narration): string
+    {
+        return mb_strlen($narration) <= self::MAX_LENGTH
+            ? $narration
+            : rtrim(mb_substr($narration, 0, self::MAX_LENGTH - 1)).'…';
     }
 
     /** Add a note at the end of a بيان, shortening the بيان rather than the note. */

@@ -93,6 +93,10 @@ class JournalService
 
         $data = $this->keepOutOfClosedMonths($data, $source);
 
+        // Whoever wrote the بيان, a long one is shortened — MySQL refuses the
+        // entry otherwise, half way through a cancellation.
+        $data['description'] = JournalNarration::fit((string) ($data['description'] ?? ''));
+
         // Not journal columns: they only shape the entry's treasury row.
         $bookingId = $data['booking_id'] ?? null;
         $treasuryEntryId = $data['treasury_entry_id'] ?? null;
