@@ -6,6 +6,7 @@ use App\Services\ActivityLogService;
 use Modules\Accounting\Actions\AutoPostBookingPaymentAction;
 use Modules\Booking\Actions\EnsureBookingIsPaidAction;
 use Modules\Booking\Enums\PayStatus;
+use Modules\Booking\Observers\BookingAccountingObserver;
 use Modules\Booking\Repositories\Contracts\BookingRepositoryInterface;
 use Modules\Booking\States\CompletedElectronicState;
 use Modules\Doctor\Actions\SyncBookingDoctorDuesAction;
@@ -58,6 +59,11 @@ class UpdateSurgeryStatusAction
         // back to the store. Once it is under way they count as consumed.
         if ($hadNotStarted && $surgery->status instanceof CancelledState) {
             $this->supplyLines->returnAll($surgery);
+
+            // The returned supplies may have been the doctor's debt.
+            if ($surgery->booking_id) {
+                BookingAccountingObserver::scheduleResync($surgery->booking_id);
+            }
         }
 
         // Sync the linked booking: completing a surgery from the operations side

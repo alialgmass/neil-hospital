@@ -1060,7 +1060,7 @@ function printInvoice() {
                                         <span
                                             v-if="(row.debt_incurred ?? 0) > 0"
                                             class="font-semibold text-hospital-danger"
-                                            title="حجز بدفعة صفر — تحول كاملاً لدين على الطبيب"
+                                            title="تكلفة على الحالة لم يغطها المدفوع من المريض — دين على الطبيب"
                                         >
                                             {{ fmt(row.debt_incurred!) }}
                                         </span>
@@ -1437,9 +1437,9 @@ function printInvoice() {
                                 v-if="(selectedRow.debt_incurred ?? 0) > 0"
                                 class="rounded-lg border border-hospital-danger/40 bg-hospital-danger-pale/40 p-2 text-xs text-hospital-danger"
                             >
-                                هذه الحالة سُجّلت بدفعة صفر — تم تحويل
-                                {{ fmt(selectedRow.debt_incurred!) }} كدين على
-                                الطبيب، ولم يُحصَّل أي مبلغ من المريض.
+                                المدفوع من المريض لم يغطِّ تكلفة الحالة — تم
+                                تسجيل {{ fmt(selectedRow.debt_incurred!) }}
+                                كدين على الطبيب.
                             </div>
                             <div
                                 class="flex items-center justify-between pt-2 text-base font-bold text-hospital-primary"

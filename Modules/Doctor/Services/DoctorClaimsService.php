@@ -410,7 +410,9 @@ class DoctorClaimsService
      *
      * - still open with nothing collected: the full share expected, no debt;
      * - collected in full: the share of what was collected (more or less than
-     *   the price when the patient overpaid or had a discount), no debt;
+     *   the price when the patient overpaid or had a discount), no debt —
+     *   unless a surgery's supplies and delegated fees cost more than what was
+     *   collected: the excess is debt;
      * - closed out with nothing collected: no share, the case's cost is debt;
      * - partly collected: the share of what was collected, and the cost still
      *   uncollected is debt until the patient pays it.
@@ -428,7 +430,10 @@ class DoctorClaimsService
         $model = $booking instanceof Booking ? $booking : (new Booking)->newFromBuilder((array) $booking);
 
         if (! $isPartlyCollected && ! $this->isWrittenOff($booking)) {
-            return ['share' => $this->fullyCollectedShare($doctor, $booking, $model), 'debt' => 0.0];
+            return [
+                'share' => $this->fullyCollectedShare($doctor, $booking, $model),
+                'debt' => $this->costAboveCollection($booking, $model),
+            ];
         }
 
         $debt = $this->uncollectedCost($model);
@@ -449,6 +454,28 @@ class DoctorClaimsService
                 : 0.0,
             'debt' => $debt,
         ];
+    }
+
+    /**
+     * A surgery the patient paid in full, whose supplies and delegated fees
+     * cost more than the money collected (supplies added after the payment,
+     * typically): the excess is the doctor's. A case in a period paid out
+     * under the former rules keeps the figure it was paid on.
+     */
+    private function costAboveCollection(object $booking, Booking $model): float
+    {
+        if ($model->dept !== Department::Surgery
+            || (float) $model->paid_amount <= 0
+            || $this->isCancelled($booking)
+            || $this->isThirdPartyRow($booking)) {
+            return 0.0;
+        }
+
+        $excess = $this->uncollectedCost($model);
+
+        return $excess > 0 && $this->isSettledUnderFormerRule($model)
+            ? min($excess, $this->bookedDebt($model))
+            : $excess;
     }
 
     /**
