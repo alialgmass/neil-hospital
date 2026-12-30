@@ -22,7 +22,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,
-            AddLinkHeadersForPreloadedAssets::class,
+            // Capped: listing every asset of a large page (booking) makes the header
+            // exceed the web server's 8 KB limit, which answers with its own 500 page.
+            AddLinkHeadersForPreloadedAssets::using(20),
             EnsureSystemModuleEnabled::class,
         ]);
 
